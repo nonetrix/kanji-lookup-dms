@@ -158,8 +158,8 @@ the status line — there is no error popup. No offline audio is bundled
 It is also a launcher search provider: open the DMS launcher and type
 `kanji hello` (the trigger is `kanji`, changeable in the plugin settings).
 Each match is a row — the term with a small kanji glyph icon, reading and
-glosses underneath. Enter copies the term to the clipboard; right-click a row for
-**Open in Kanji Lookup**, **Copy reading** and **Copy definition**;
+glosses underneath. Enter opens the panel on the word; right-click a row for
+**Open in Kanji Lookup**, **Copy word**, **Copy reading** and **Copy definition**;
 Shift+Enter pastes the term into the focused window. The launcher runs the
 same `lookup-json.py` in the background (one lookup at a time, newer queries
 replace older ones), so results appear a beat after typing; while it works
@@ -301,19 +301,29 @@ What changed vs the Omarchy original, and what is still uncertain:
   `pluginService.requestLauncherUpdate()` — that is what DLauncherV2
   listens to (the old code only emitted the `itemsChanged` signal, which
   nothing in DLauncherV2 is wired to, so results appeared once and then
-  never again). Enter copies the term; the context menu (same shape as
+  never again). Enter opens the panel on the word; the context menu (same shape as
   DankGifSearch: `{ icon, text, closeLauncher, action: function }`)
-  offers Open in Kanji Lookup / Copy reading / Copy definition;
+  offers Open in Kanji Lookup / Copy word / Copy reading / Copy definition;
   Shift+Enter pastes via `getPasteText` / `getPasteArgs`. A failed lookup
   shows a "Dictionary lookup failed" row instead of an empty list.
 - **English search:** `lookup-json.py` also searches the English glosses
   (`find_english`, match kind `"english"`): whole-gloss matches first,
   then whole-word matches, case-insensitive, capped like every other
   search. Ranking is by how central the match is: earlier sense first,
-  then best frequency rank and JLPT level — a common word beats a rare
-  one with an equally good match (`who` is 誰, JPDB #199, not 何者, JPDB
-  #1675) — then a fuller matching sense (火 "fire, flame, blaze" over
-  ファイア "fire"), then shorter gloss, then entry id. The candidate limit is
+  then frequency — JPDB rank first, then BCCWJ (ranks from different
+  lists are not comparable: 日 is BCCWJ #106 because dates and
+  compounds contain it, but as the word にち it is JPDB #2901, so 日本
+  JPDB #803 wins for "japan") — then JLPT level. A one-character term
+  inside an equally good match is usually that word's abbreviation
+  (中 of 中国), so it inherits the full form's frequency and never
+  outranks it, while still showing up in the results. A common word
+  beats a rare one with an equally good match (`who` is 誰, JPDB #199,
+  not 何者, JPDB #1675) — then a fuller matching sense (火 "fire,
+  flame, blaze" over ファイア "fire"), then shorter gloss, then entry
+  id. Only exact duplicates collapse: the same term, reading and
+  glosses imported by two dictionaries is one result — different
+  senses or readings of a word are different entries and both stay
+  (Yomitan does not dedupe by default either). The candidate limit is
   5000, not 500 — a common English word matches hundreds of glosses
   ("fire" matches 816), and cutting the scan at 500 could drop the best
   entry before it is ranked. When the main hit came from English, the

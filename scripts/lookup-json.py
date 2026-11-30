@@ -279,14 +279,61 @@ def gloss_entries(glosses):
 NO_FREQ_RANK = 10 ** 9
 
 
-def best_freq_rank(meta):
-    """Lowest frequency rank across sources, or NO_FREQ_RANK when the
-    word has no frequency data (so it sorts after any ranked word)."""
-    if not meta:
+def freq_key(meta):
+    """Frequency sort key as a (JPDB rank, BCCWJ rank) pair, with
+    NO_FREQ_RANK where a list has no row for the word. Ranks from
+    different lists are not comparable: BCCWJ counts a surface form
+    everywhere it appears, so a single kanji scores absurdly well
+    (日 is BCCWJ #106 because dates and compounds contain it), while
+    JPDB ranks the word itself (日-as-にち is #2901, 日本 is #803).
+    Compare JPDB first; BCCWJ only breaks ties among words JPDB
+    does not list. A word with no frequency data at all sorts after
+    any ranked word."""
+    freq = (meta or {}).get("freq") or {}
+
+    def rank(source):
+        entry = freq.get(source)
+        if isinstance(entry, dict) and isinstance(entry.get("rank"), int):
+            return entry["rank"]
         return NO_FREQ_RANK
-    ranks = [entry["rank"] for entry in (meta.get("freq") or {}).values()
-             if isinstance(entry, dict) and isinstance(entry.get("rank"), int)]
-    return min(ranks) if ranks else NO_FREQ_RANK
+
+    return (rank("jpdb"), rank("bccwj"))
+
+
+def headword_key(row):
+    """(term, reading) of a row's first spelling and reading."""
+    spellings = alternatives(row["kanji"])
+    readings = alternatives(row["reading"])
+    return (spellings[0] if spellings else "",
+            readings[0] if readings else "")
+
+
+def dedupe_key(row):
+    """(term, reading, glosses): two rows are the same dictionary
+    entry only when all three match. Yomitan does not dedupe by
+    default — its default result mode shows each dictionary's entry
+    separately — so neither do we: rows that share a headword but
+    list different senses (漢字 "kanji" vs "Chinese character") or
+    a different reading (日本 にほん vs にっぽん) are different
+    entries and both stay. Only the same entry imported twice
+    (Jitendex and JMdict both carry it) collapses."""
+    term, reading = headword_key(row)
+    return (term, reading, row["glosses"] or "")
+
+
+def dedupe_rows(rows, exclude=None):
+    """Collapse rows that are the same entry (see dedupe_key),
+    keeping the first — callers pass rows best-first. Optionally
+    drop one entry outright (the main word's twin)."""
+    seen = {exclude} if exclude is not None else set()
+    out = []
+    for row in rows:
+        key = dedupe_key(row)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(row)
+    return out
 
 
 def jlpt_key(meta):
@@ -305,13 +352,13 @@ def english_rank(row, query, meta=None):
     "catch".
     Ties break by where the match sits: an earlier sense beats a later
     one ("hello" is 今日は's first gloss but どうも's sixth), then by how
-    common the word is — best frequency rank, then JLPT level (N5 first).
-    A common word beats a rare one with an equally good gloss match
-    ("who" is 誰, JPDB #199, not 何者, JPDB #1675). Only then by a fuller
-    matching sense — a native word usually lists several English
-    equivalents (火 "fire, flame, blaze") where a katakana loanword
-    lists just the one borrowed meaning (ファイア "fire"). Then shorter
-    gloss, then entry id."""
+    common the word is — JPDB frequency rank first, then BCCWJ, then
+    JLPT level (N5 first). A common word beats a rare one with an
+    equally good gloss match ("who" is 誰, JPDB #199, not 何者,
+    JPDB #1675). Only then by a fuller matching sense — a native word
+    usually lists several English equivalents (火 "fire, flame, blaze")
+    where a katakana loanword lists just the one borrowed meaning
+    (ファイア "fire"). Then shorter gloss, then entry id."""
     wanted = query.lower()
     entries = gloss_entries(row["glosses"])
     per_sense = {}
@@ -329,7 +376,7 @@ def english_rank(row, query, meta=None):
             kind = 2
         else:
             continue
-        rank = (kind, sense_index, gloss_index, best_freq_rank(meta),
+        rank = (kind, sense_index, gloss_index, freq_key(meta),
                 jlpt_key(meta), -per_sense[sense_index],
                 len(text), row["id"])
         if best is None or rank < best:
@@ -367,7 +414,42 @@ def find_english(con, query):
               for row, meta in zip(rows, metas)]
     ranked = [(rank, row) for rank, row in ranked if rank is not None]
     ranked.sort(key=lambda pair: pair[0])
-    return [row for _, row in ranked[:RESULT_LIMIT]]
+    # One entry per identical row: the same JMdict entry imported by
+    # both Jitendex and JMdict is one word, not two results. Only
+    # exact duplicates collapse (see dedupe_key) — different senses
+    # or readings of a word are different entries and both stay.
+    seen = set()
+    grouped = []
+    for rank, row in ranked:
+        key = dedupe_key(row)
+        if key in seen:
+            continue
+        seen.add(key)
+        grouped.append((rank, row))
+    # A one-character term inside another equally good match is
+    # usually that word's abbreviation (日 of 日本, 中 of 中国),
+    # not the word itself — and the frequency lists cannot tell
+    # them apart, because they rank the reading, not the sense
+    # (中/ちゅう is JPDB #303 as "middle", not as "China"). An
+    # abbreviation must not outrank its full form, so it inherits
+    # the full form's frequency (and ties break for the full form);
+    # otherwise it keeps its own place, so it still shows up in
+    # the results instead of being pushed out of them.
+    tiers = {}
+    for rank, row in grouped:
+        tiers.setdefault(rank[:3], []).append((headword_key(row)[0], rank[3]))
+    adjusted = []
+    for rank, row in grouped:
+        term = headword_key(row)[0]
+        containing = [freq for other, freq in tiers[rank[:3]]
+                      if other != term and term in other]
+        if len(term) == 1 and containing:
+            eff_freq = max(rank[3], min(containing))
+            adjusted.append((rank[:3] + (eff_freq, 1) + rank[4:], row))
+        else:
+            adjusted.append((rank[:3] + (rank[3], 0) + rank[4:], row))
+    adjusted.sort(key=lambda pair: pair[0])
+    return [row for _, row in adjusted[:RESULT_LIMIT]]
 
 
 def find_embedded(con, query):
@@ -528,6 +610,12 @@ def lookup(con, query, entry_id=None):
             related = find_embedded(con, query)
             if related:
                 result["matchKind"] = "embedded"
+
+    # Exact duplicates here too: compounds and shared-kanji fills can
+    # return the twin of the main word (or of each other) from another
+    # dictionary. Only identical entries collapse (see dedupe_key).
+    main_key = dedupe_key(main_row) if main_row is not None else None
+    related = dedupe_rows(related, exclude=main_key)
 
     result["related"] = []
     for row in related:

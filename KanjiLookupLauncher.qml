@@ -12,9 +12,9 @@ import "scripts/result-format.js" as ResultFormat
 // launcher — the term with a small kanji glyph icon, reading + glosses
 // as the subtitle. (The manifest used to request tile viewMode, but
 // tiles all look alike when words share a first kanji, so list rows
-// it is.) Enter copies the term to the clipboard; the context menu
-// offers Open in Kanji Lookup / Copy reading / Copy definition;
-// Shift+Enter pastes the term (getPasteText / getPasteArgs).
+// it is.) Enter opens the panel on the word; the context menu offers
+// Copy word / Copy reading / Copy definition; Shift+Enter pastes the
+// term (getPasteText / getPasteArgs).
 //
 // getItems() is synchronous but a dictionary lookup is not, so while a
 // lookup runs it returns a "Searching…" row, and when the results land
@@ -201,10 +201,9 @@ QtObject {
             console.warn("KanjiLookup launcher: unknown action:", action)
             return
         }
-        // Enter on a word row copies the term (the context menu opens
-        // it in the widget instead).
-        Quickshell.execDetached(["dms", "cl", "copy", word.term])
-        root.showToast("Copied " + word.term)
+        // Enter on a word row opens the panel on that word (copy lives
+        // in the context menu instead).
+        Quickshell.execDetached(["bash", root.scriptPath("open-word.sh"), word.term])
     }
 
     // Shift+Enter pastes the term into the focused window (same shape as
@@ -233,6 +232,13 @@ QtObject {
             closeLauncher: true,
             action: function () {
                 Quickshell.execDetached(["bash", root.scriptPath("open-word.sh"), word.term])
+            }
+        }, {
+            icon: "content_copy",
+            text: "Copy word",
+            action: function () {
+                Quickshell.execDetached(["dms", "cl", "copy", word.term])
+                root.showToast("Copied " + word.term)
             }
         }]
         if (word.reading) {

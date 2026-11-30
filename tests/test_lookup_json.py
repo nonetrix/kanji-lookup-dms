@@ -48,6 +48,10 @@ WORDS = [
     (36, "", "の", ""),
     (37, "何者", "なにもの", "who, what kind of person"),
     (38, "誰", "だれ", "who"),
+    (39, "日", "にち", "Japan"),
+    (40, "中", "ちゅう", "China"),
+    (41, "中国", "ちゅうごく", "China"),
+    (42, "日本", "にほん", "Japan"),
 ]
 KANJI = [
     ("読", "read;reading", "ドク", "よ.む", 14, None, None),
@@ -74,6 +78,16 @@ TERM_META = [
     ("誰", "だれ", "jlpt", "jlpt", '{"level": 5}'),
     ("何者", "なにもの", "jpdb", "freq", '{"rank": 1675, "display": "1675"}'),
     ("何者", "なにもの", "bccwj", "freq", '{"rank": 4706, "display": "4706"}'),
+    ("日", "にち", "bccwj", "freq", '{"rank": 106, "display": "106"}'),
+    ("日", "にち", "jpdb", "freq", '{"rank": 2901, "display": "2901"}'),
+    ("日", "にち", "jlpt", "jlpt", '{"level": 3}'),
+    ("日本", "にほん", "jpdb", "freq", '{"rank": 803, "display": "803"}'),
+    ("日本", "にほん", "jlpt", "jlpt", '{"level": 3}'),
+    ("中", "ちゅう", "bccwj", "freq", '{"rank": 208, "display": "208"}'),
+    ("中", "ちゅう", "jpdb", "freq", '{"rank": 303, "display": "303"}'),
+    ("中", "ちゅう", "jlpt", "jlpt", '{"level": 3}'),
+    ("中国", "ちゅうごく", "bccwj", "freq", '{"rank": 390, "display": "390"}'),
+    ("中国", "ちゅうごく", "jpdb", "freq", '{"rank": 5427, "display": "5427"}'),
 ]
 
 
@@ -133,7 +147,9 @@ class JsonLookupTests(unittest.TestCase):
                          (4, 1))
         self.assertIn("jlpt", data["kanji"][0])
         self.assertEqual(data["kanji"][0]["jlpt"], 5)
-        self.assertEqual([w["id"] for w in data["related"][:2]], ["12", "10"])
+        # 日 is now a fixture word too: it shares 日 with 日本語, and
+        # it has frequency data where 漢語 has none, so it sorts ahead.
+        self.assertEqual([w["id"] for w in data["related"][:2]], ["12", "39"])
         self.assertEqual([k["char"] for k in data["related"][0]["kanji"]], ["日", "本"])
 
     def test_query_dependent_kanji_are_count_limited(self):
@@ -322,6 +338,41 @@ class JsonLookupTests(unittest.TestCase):
         self.assertEqual(data["main"]["freq"]["jpdb"]["rank"], 199)
         self.assertEqual(data["main"]["jlpt"], 5)
         self.assertIn("37", [w["id"] for w in data["related"]])
+
+    def test_english_japan_prefers_word_over_single_kanji(self):
+        # "japan" is an exact first-sense gloss for both 日 (にち) and
+        # 日本 — but 日's BCCWJ #106 counts the character everywhere it
+        # appears (dates, compounds), while as the standalone word にち
+        # it is rare (JPDB #2901) and 日本 is JPDB #803. Frequency must
+        # compare within one list, JPDB first, so 日本 wins.
+        data = self.result("japan")
+        self.assertEqual((data["main"]["id"], data["main"]["term"]), ("12", "日本"))
+        self.assertEqual(data["main"]["freq"]["jpdb"]["rank"], 803)
+        self.assertIn("39", [w["id"] for w in data["related"]])
+
+    def test_english_china_prefers_full_word_over_abbreviation(self):
+        # "china" is an exact first-sense gloss for both 中 (ちゅう) and
+        # 中国 — but 中 is the abbreviation, and frequency cannot tell
+        # them apart (中/ちゅう is JPDB #303 as "middle", not as
+        # "China", while 中国 is JPDB #5427). A one-character term
+        # inside an equally good match is demoted, so 中国 wins.
+        data = self.result("china")
+        self.assertEqual((data["main"]["id"], data["main"]["term"]), ("41", "中国"))
+        self.assertIn("40", [w["id"] for w in data["related"]])
+
+    def test_english_duplicate_dictionary_entries_appear_once(self):
+        # 日本 is in the fixture twice (ids 12 and 42), as it is in the
+        # real database from Jitendex and JMdict: the same entry twice
+        # is one result. Different senses or readings of a word are
+        # different entries, so the check is on (term, reading,
+        # glosses), not on the headword alone.
+        data = self.result("japan")
+        triples = ([(data["main"]["term"], data["main"]["reading"],
+                    data["main"]["glosses"])]
+                   + [(w["term"], w["reading"], w["glosses"])
+                      for w in data["related"]])
+        self.assertEqual(len(triples), len(set(triples)))
+        self.assertEqual(sum(1 for t in triples if t[0] == "日本"), 1)
 
     def test_english_first_sense_from_the_other_direction(self):
         self.assertEqual(self.result("thank you")["main"]["id"], "28")
