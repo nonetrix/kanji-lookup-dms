@@ -19,6 +19,9 @@ from urllib.parse import quote
 
 RESULT_LIMIT = 25
 CANDIDATE_LIMIT = 500
+# English gloss search narrows with a LIKE scan first, so its candidate
+# limit is separate and much larger (see find_english).
+ENGLISH_CANDIDATE_LIMIT = 5000
 KANJI_LIMIT = 32
 QUERY_LIMIT = 4096
 
@@ -51,15 +54,6 @@ def is_kana(char):
 
 def has_japanese(text):
     return any(is_ideograph(char) or is_kana(char) for char in text)
-
-
-def gloss_parts(glosses):
-    """Individual English glosses: senses are joined with " | ", glosses
-    inside a sense with ", " (see build-db.py)."""
-    parts = []
-    for sense in (glosses or "").split(" | "):
-        parts.extend(part.strip() for part in sense.split(",") if part.strip())
-    return parts
 
 
 def fix_one_vs_prolonged(query):
@@ -208,26 +202,51 @@ def find_direct(con, query, exclude_id=None):
     return [row for _, row in ranked[:RESULT_LIMIT]]
 
 
+def gloss_entries(glosses):
+    """(sense index, gloss index, text) for every English gloss, in
+    dictionary order: senses are joined with " | ", glosses inside a
+    sense with ", " (see build-db.py)."""
+    entries = []
+    for sense_index, sense in enumerate((glosses or "").split(" | ")):
+        for gloss_index, part in enumerate(sense.split(",")):
+            text = part.strip()
+            if text:
+                entries.append((sense_index, gloss_index, text))
+    return entries
+
+
 def english_rank(row, query):
     """Rank a row by its best English gloss match: an exact whole gloss,
     then a gloss starting with the query as a whole word, then a gloss
     containing it as a whole word. Returns None when no gloss matches,
     so a substring spanning glosses (or inside a longer word) never
     counts — "hell" must not match "hello", "cat" must not match
-    "catch"."""
+    "catch".
+    Ties break by where the match sits: an earlier sense beats a later
+    one ("hello" is 今日は's first gloss but どうも's sixth), then by a
+    fuller matching sense — a native word usually lists several English
+    equivalents (火 "fire, flame, blaze") where a katakana loanword
+    lists just the one borrowed meaning (ファイア "fire"). Then shorter
+    gloss, then entry id."""
     wanted = query.lower()
+    entries = gloss_entries(row["glosses"])
+    per_sense = {}
+    for sense_index, _, _ in entries:
+        per_sense[sense_index] = per_sense.get(sense_index, 0) + 1
     best = None
-    for gloss in gloss_parts(row["glosses"]):
+    for sense_index, gloss_index, gloss in entries:
         text = gloss.lower()
         if text == wanted:
-            rank = (0, len(text), row["id"])
+            kind = 0
         elif (text.startswith(wanted) and len(text) > len(wanted)
                 and not text[len(wanted)].isalnum()):
-            rank = (1, len(text), row["id"])
+            kind = 1
         elif re.search(r"\b" + re.escape(wanted) + r"\b", text):
-            rank = (2, len(text), row["id"])
+            kind = 2
         else:
             continue
+        rank = (kind, sense_index, gloss_index, -per_sense[sense_index],
+                len(text), row["id"])
         if best is None or rank < best:
             best = rank
     return best
@@ -237,12 +256,15 @@ def find_english(con, query):
     # SQL narrows the scan; Python verifies whole-gloss matches, so a
     # substring spanning two glosses cannot appear as a match. LIKE is
     # case-insensitive for ASCII in SQLite, so "HELLO" finds "hello".
+    # The candidate limit is far above the Japanese one: a common English
+    # word matches hundreds of glosses ("fire" matches 816), and cutting
+    # the scan at 500 could drop the best entry before it is ranked.
     pattern = like_literal(query)
     rows = con.execute(
         """SELECT id, kanji, reading, glosses, reading_rules FROM words
            WHERE glosses LIKE ? ESCAPE '\\'
            LIMIT ?""",
-        (pattern, CANDIDATE_LIMIT),
+        (pattern, ENGLISH_CANDIDATE_LIMIT),
     ).fetchall()
     ranked = [(english_rank(row, query), row) for row in rows]
     ranked = [(rank, row) for rank, row in ranked if rank is not None]
@@ -360,9 +382,12 @@ def lookup(con, query, entry_id=None):
             homophones = [row for row in find_direct(con, query, main_row["id"])
                           if query in alternatives(row["reading"])]
             append_unseen(related, homophones, seen)
-        append_unseen(related, find_direct(con, focus, main_row["id"]), seen)
-        if len(related) < RESULT_LIMIT:
+        if english_main:
+            # The other English matches are the point of the search; the
+            # compounds of the main word come after them, not before.
             append_unseen(related, english_extra, seen)
+        if len(related) < RESULT_LIMIT:
+            append_unseen(related, find_direct(con, focus, main_row["id"]), seen)
         if len(related) < RESULT_LIMIT:
             append_unseen(related, fill_shared_kanji(
                 con, focus, seen, RESULT_LIMIT - len(related)), seen)

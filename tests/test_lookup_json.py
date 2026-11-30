@@ -41,6 +41,9 @@ WORDS = [
     (25, "今日は", "こんにちは;こんにちわ", "hello, good day, good afternoon"),
     (26, "やあ", "やあ", "hello, hi"),
     (27, "おはよう", "おはよう", "good morning"),
+    (28, "どうも", "どうも", "thank you, thanks | much (thanks), very (sorry), quite (regret) | quite, really, mostly | somehow | in spite of oneself, try as one might, no matter how hard one may try (to, not to) | greetings, hello, goodbye"),
+    (29, "火", "ひ", "fire, flame, blaze"),
+    (34, "ファイア", "ファイア", "fire"),
 ]
 KANJI = [
     ("読", "read;reading", "ドク", "よ.む", 14, None),
@@ -258,6 +261,25 @@ class JsonLookupTests(unittest.TestCase):
                 self.assertEqual((data["matchKind"], data["main"]), ("none", None))
         # "day" is a whole word inside "good day".
         self.assertEqual(self.result("day")["main"]["id"], "25")
+
+    def test_english_first_sense_beats_later_sense(self):
+        # "hello" is 今日は's first gloss but どうも's sixth sense.
+        data = self.result("hello")
+        self.assertEqual(data["main"]["id"], "25")
+        # The other English matches come first in related, before the
+        # compounds of the main word — どうも last among them.
+        self.assertEqual([w["id"] for w in data["related"][:2]], ["26", "28"])
+
+    def test_english_native_word_beats_loanword(self):
+        # 火 "fire, flame, blaze" beats ファイア "fire": same sense, but
+        # the fuller sense wins over the one-gloss loanword.
+        data = self.result("fire")
+        self.assertEqual(data["main"]["id"], "29")
+        self.assertEqual(data["main"]["term"], "火")
+        self.assertEqual([w["id"] for w in data["related"]], ["34"])
+
+    def test_english_first_sense_from_the_other_direction(self):
+        self.assertEqual(self.result("thank you")["main"]["id"], "28")
 
     def test_japanese_query_still_wins_over_english(self):
         data = self.result("こんにちは")
