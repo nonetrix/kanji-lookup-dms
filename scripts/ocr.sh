@@ -21,7 +21,7 @@ LANGS=${KANJI_LOOKUP_OCR_LANGS:-jpn+jpn_vert}
 # Gate both modes before any capture: jpn is required, jpn_vert warns only.
 preflight() {
   if ! tesseract --list-langs 2>/dev/null | grep -qx jpn; then
-    echo "kanji-lookup ocr: tesseract Japanese data not found; install it with: omarchy pkg add tesseract-data-jpn tesseract-data-jpn_vert" >&2
+    echo "kanji-lookup ocr: tesseract Japanese data not found (run setup.sh for install commands)" >&2
     exit 2
   fi
   if [[ -z ${KANJI_LOOKUP_OCR_LANGS:-} ]] && ! tesseract --list-langs 2>/dev/null | grep -qx jpn_vert; then

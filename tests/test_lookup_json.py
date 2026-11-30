@@ -44,6 +44,7 @@ WORDS = [
     (28, "どうも", "どうも", "thank you, thanks | much (thanks), very (sorry), quite (regret) | quite, really, mostly | somehow | in spite of oneself, try as one might, no matter how hard one may try (to, not to) | greetings, hello, goodbye"),
     (29, "火", "ひ", "fire, flame, blaze"),
     (34, "ファイア", "ファイア", "fire"),
+    (43, "火事", "かじ", "fire, conflagration"),
     (35, "東京", "とうきょう", ""),
     (36, "", "の", ""),
     (37, "何者", "なにもの", "who, what kind of person"),
@@ -119,6 +120,8 @@ class JsonLookupTests(unittest.TestCase):
         con.execute("UPDATE words SET source='jitendex', tags='int uk' WHERE id=25")
         con.execute("UPDATE words SET source='jitendex', tags='n' WHERE id=29")
         con.execute("UPDATE words SET source='jmdict', tags='n' WHERE id=34")
+        con.execute("UPDATE words SET source='jitendex', tags='n' WHERE id=43")
+        con.execute("UPDATE words SET source='jitendex', tags='n abbr' WHERE id=40")
         con.execute("UPDATE words SET source='jmnedict', tags='place' WHERE id=35")
         con.commit()
         con.close()
@@ -321,11 +324,15 @@ class JsonLookupTests(unittest.TestCase):
 
     def test_english_native_word_beats_loanword(self):
         # 火 "fire, flame, blaze" beats ファイア "fire": same sense, but
-        # the fuller sense wins over the one-gloss loanword.
+        # the fuller sense wins over the one-gloss loanword. It also
+        # beats 火事 "fire, conflagration", an equally good match that
+        # contains it: 火 is the word for "fire" itself, not an
+        # abbreviation of 火事 (its entry carries no "abbr" tag), so
+        # the one-character demotion does not apply to it.
         data = self.result("fire")
         self.assertEqual(data["main"]["id"], "29")
         self.assertEqual(data["main"]["term"], "火")
-        self.assertEqual([w["id"] for w in data["related"]], ["34"])
+        self.assertEqual([w["id"] for w in data["related"]], ["43", "34"])
 
     def test_english_common_word_beats_rare_word(self):
         # "who" is an exact first-sense gloss for both, and 何者's sense
@@ -352,10 +359,12 @@ class JsonLookupTests(unittest.TestCase):
 
     def test_english_china_prefers_full_word_over_abbreviation(self):
         # "china" is an exact first-sense gloss for both 中 (ちゅう) and
-        # 中国 — but 中 is the abbreviation, and frequency cannot tell
-        # them apart (中/ちゅう is JPDB #303 as "middle", not as
-        # "China", while 中国 is JPDB #5427). A one-character term
-        # inside an equally good match is demoted, so 中国 wins.
+        # 中国 — but 中 is the abbreviation (its entry carries the
+        # "abbr" tag), and frequency cannot tell them apart (中/ちゅう
+        # is JPDB #303 as "middle", not as "China", while 中国 is JPDB
+        # #5427). A one-character term inside an equally good match is
+        # demoted when the dictionary marks it as an abbreviation, so
+        # 中国 wins.
         data = self.result("china")
         self.assertEqual((data["main"]["id"], data["main"]["term"]), ("41", "中国"))
         self.assertIn("40", [w["id"] for w in data["related"]])
@@ -402,8 +411,7 @@ class JsonLookupTests(unittest.TestCase):
         self.assertEqual(data["main"]["pitch"], 1)
         self.assertEqual(data["main"]["freq"], {})
         self.assertIsNone(data["main"]["jlpt"])
-        loan = data["related"][0]
-        self.assertEqual(loan["id"], "34")
+        loan = next(w for w in data["related"] if w["id"] == "34")
         self.assertEqual(loan["source"], "jmdict")
         self.assertIsNone(loan["pitch"])
         self.assertEqual(loan["freq"], {})

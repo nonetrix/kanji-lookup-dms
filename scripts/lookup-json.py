@@ -321,17 +321,18 @@ def dedupe_key(row):
     return (term, reading, row["glosses"] or "")
 
 
-def dedupe_rows(rows, exclude=None):
-    """Collapse rows that are the same entry (see dedupe_key),
-    keeping the first — callers pass rows best-first. Optionally
-    drop one entry outright (the main word's twin)."""
+def dedupe_rows(rows, exclude=None, key=dedupe_key):
+    """Collapse rows with the same key (default: the same dictionary
+    entry, see dedupe_key), keeping the first — callers pass rows
+    best-first. Optionally drop one key outright (the main word's
+    twin)."""
     seen = {exclude} if exclude is not None else set()
     out = []
     for row in rows:
-        key = dedupe_key(row)
-        if key in seen:
+        k = key(row)
+        if k in seen:
             continue
-        seen.add(key)
+        seen.add(k)
         out.append(row)
     return out
 
@@ -414,27 +415,20 @@ def find_english(con, query):
               for row, meta in zip(rows, metas)]
     ranked = [(rank, row) for rank, row in ranked if rank is not None]
     ranked.sort(key=lambda pair: pair[0])
-    # One entry per identical row: the same JMdict entry imported by
-    # both Jitendex and JMdict is one word, not two results. Only
-    # exact duplicates collapse (see dedupe_key) — different senses
+    # One entry per identical row (see dedupe_key): different senses
     # or readings of a word are different entries and both stay.
-    seen = set()
-    grouped = []
-    for rank, row in ranked:
-        key = dedupe_key(row)
-        if key in seen:
-            continue
-        seen.add(key)
-        grouped.append((rank, row))
+    grouped = dedupe_rows(ranked, key=lambda pair: dedupe_key(pair[1]))
     # A one-character term inside another equally good match is
-    # usually that word's abbreviation (日 of 日本, 中 of 中国),
-    # not the word itself — and the frequency lists cannot tell
-    # them apart, because they rank the reading, not the sense
-    # (中/ちゅう is JPDB #303 as "middle", not as "China"). An
-    # abbreviation must not outrank its full form, so it inherits
-    # the full form's frequency (and ties break for the full form);
-    # otherwise it keeps its own place, so it still shows up in
-    # the results instead of being pushed out of them.
+    # usually that word's abbreviation (日 of 日本, 中 of 中国) —
+    # but only when the dictionary marks it as one: the matching
+    # entry carries the "abbr" tag. 火 is the word for "fire" itself,
+    # not an abbreviation of 火事, so it is not demoted — and the
+    # frequency lists cannot tell them apart, because they rank the
+    # reading, not the sense (中/ちゅう is JPDB #303 as "middle", not
+    # as "China"). An abbreviation must not outrank its full form, so
+    # it inherits the full form's frequency (and ties break for the
+    # full form); otherwise it keeps its own place, so it still shows
+    # up in the results instead of being pushed out of them.
     tiers = {}
     for rank, row in grouped:
         tiers.setdefault(rank[:3], []).append((headword_key(row)[0], rank[3]))
@@ -443,7 +437,7 @@ def find_english(con, query):
         term = headword_key(row)[0]
         containing = [freq for other, freq in tiers[rank[:3]]
                       if other != term and term in other]
-        if len(term) == 1 and containing:
+        if len(term) == 1 and containing and "abbr" in (row["tags"] or "").split():
             eff_freq = max(rank[3], min(containing))
             adjusted.append((rank[:3] + (eff_freq, 1) + rank[4:], row))
         else:

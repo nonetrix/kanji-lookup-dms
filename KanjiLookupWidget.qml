@@ -12,23 +12,12 @@ import "scripts/result-format.js" as ResultFormat
 
 // Kanji Lookup bar widget for Dux / DankMaterialShell (DMS >= 2.0).
 //
-// Port of the Omarchy plugin io.github.expri-commits.kanji-lookup
-// (BarWidget.qml + Panel.qml). The Omarchy shell pieces are gone:
-//   - qs.Commons / qs.Ui (BarWidget, Panel, KeyboardPanel, WidgetButton,
-//     Style, Color) -> qs.Common / qs.Widgets (PluginComponent,
-//     PopoutComponent, Theme) plus qs.DCommon.Widgets for the shared
-//     controls (DTextField via shared/DankSearchField, DFlickable,
-//     DButton), so the popout matches the other DMS plugins instead of
-//     using plain QtQuick.Controls pieces.
-//   - omarchy-shell IPC -> a composite-plugin daemon
-//     (KanjiLookupDaemon.qml, IpcHandler target "kanjiLookup") plus the
-//     shell's own widget IPC (`dms ipc call widget toggle kanjiLookup`)
-//   - Hyprland-only keybind in setup.sh -> scripts/trigger.sh, which works
-//     from any compositor keybind
-//
-// The dictionary engine is unchanged: scripts/lookup-json.py over the
+// Port of the Omarchy plugin io.github.expri-commits.kanji-lookup.
+// The dictionary engine is unchanged (scripts/lookup-json.py over the
 // sqlite DB built by scripts/build-db.py, scripts/ocr.sh for capture,
-// scripts/bounded-run.py for resource limits.
+// scripts/bounded-run.py for resource limits); only the shell
+// integration is DMS-native (PluginComponent / PopoutComponent /
+// Theme, shared DTextField / DFlickable / DButton controls).
 PluginComponent {
     id: root
     property var popoutService: null
@@ -79,18 +68,14 @@ PluginComponent {
         }
     }
 
-    // Bar pill: the 辞 glyph, as in the original.
+    // Bar pill: the 辞 glyph, as in the original. One component for
+    // both bar orientations.
     pillIcon: "translate"
     pillText: "辞"
-    horizontalBarPill: Component {
-        Text {
-            text: "辞"
-            color: Theme.surfaceText
-            font.pixelSize: root.textSize + 4
-            anchors.centerIn: parent
-        }
-    }
-    verticalBarPill: Component {
+    horizontalBarPill: barPill
+    verticalBarPill: barPill
+    Component {
+        id: barPill
         Text {
             text: "辞"
             color: Theme.surfaceText
@@ -191,12 +176,10 @@ PluginComponent {
         } else root.startPendingRequest()
     }
 
+    // Code-point count, not UTF-16 length: astral characters (emoji)
+    // count once, like the 4,096-character limit in lookup-json.py.
     function queryTooLong(query) {
-        var count = 0
-        for (var character of query) {
-            if (++count > root.maxQueryLength) return true
-        }
-        return false
+        return [...query].length > root.maxQueryLength
     }
 
     function lookup(rawQuery) {
@@ -218,28 +201,27 @@ PluginComponent {
         root.queueLookup(query, "", null)
     }
 
-    function focusWord(word) {
-        if (root.lookupBusy || !word || !word.id) return
+    // Put a word in the search field and look it up (entryId "" for a
+    // plain query, the entry's id to open that exact entry).
+    function focus(term, entryId) {
+        if (root.lookupBusy || !term) return
         debounce.stop()
-        var term = String(word.term || "").trim()
         root.lastQuery = term
         searchFieldRef.text = term
-        root.queueLookup(term, String(word.id), root.mainWord)
+        root.queueLookup(term, entryId, root.mainWord)
+    }
+
+    function focusWord(word) {
+        if (!word || !word.id) return
+        root.focus(String(word.term || "").trim(), String(word.id))
     }
 
     function focusKanji(character) {
-        if (root.lookupBusy || !character) return
-        debounce.stop()
-        var query = String(character)
-        root.lastQuery = query
-        searchFieldRef.text = query
-        root.queueLookup(query, "", root.mainWord)
+        root.focus(String(character || ""), "")
     }
 
     function searchFor(q) {
         var query = String(q || "").trim()
-        if (root.queryTooLong(query)) { root.lookup(query); return }
-        root.lastQuery = query
         searchFieldRef.text = query
         root.lookup(query)
     }
@@ -251,25 +233,31 @@ PluginComponent {
             : "Dictionaries not built yet. Run setup to build them (a few minutes)."
     }
 
+    // A fresh search replaces the panel; navigating to a focused word
+    // keeps the previous results underneath it.
+    function clearIfFresh(request) {
+        if (!request.entryId && !request.previous) root.clearResults()
+    }
+
     function finishLookup(exitCode, request) {
         if (request.seq !== root.lookupSeq || searchFieldRef.text !== request.fieldText) return
         var out = String(outCollector.text || "")
         var err = String(errCollector.text || "").trim()
         var outdated = out.trim() === "DB_OUTDATED" || err.indexOf("DB_OUTDATED") !== -1
         if (outdated || out.trim() === "DB_MISSING" || err.indexOf("DB_MISSING") !== -1) {
-            if (!request.entryId && !request.previous) root.clearResults()
+            root.clearIfFresh(request)
             root.showDictionarySetup(outdated)
             return
         }
         if (exitCode !== 0) {
-            if (!request.entryId && !request.previous) root.clearResults()
+            root.clearIfFresh(request)
             root.statusText = err.split("\n")[0].trim() || ("lookup failed (" + exitCode + ")")
             return
         }
         try {
             root.applyResult(JSON.parse(out), request)
         } catch (error) {
-            if (!request.entryId && !request.previous) root.clearResults()
+            root.clearIfFresh(request)
             root.statusText = "Invalid dictionary response"
         }
     }
@@ -382,10 +370,8 @@ PluginComponent {
         }
     }
 
-    // Re-probe the dictionary whenever the popout opens, so a completed
-    // setup clears the prompt on the next visit (see onInteractionActiveChanged).
-    // The audio probe runs at the same time: the speaker buttons only
-    // show when a player (mpv, else ffplay) is installed.
+    // Re-probe on open, so a completed setup clears the prompt on the
+    // next visit; the speaker buttons only show when a player exists.
     Component.onCompleted: { dbProbe.running = true; audioProbe.running = true }
 
     Process {
@@ -439,19 +425,16 @@ PluginComponent {
         }
     }
 
+    // Both run in a terminal: the scripts may live in a read-only
+    // checkout with no +x bit (bash, not a direct exec), and the
+    // picker needs a tty for its prompts.
     Process {
         id: setupLauncher
-        // Invoke bash explicitly: the script may live in a Nix store or
-        // other read-only checkout where it has no +x bit, and a direct
-        // execve would fail with EACCES there.
         command: ["xdg-terminal-exec", "-e", "bash", root.setupPath()]
     }
 
     Process {
         id: pickLauncher
-        // Same terminal launch as setup: the picker needs a tty for its
-        // whiptail/dialog/numbered prompt. Without --pick-only it rebuilds
-        // the database from the new selection and reloads the plugin.
         command: ["xdg-terminal-exec", "-e", "bash", root.scriptPath("pick-dictionaries.sh")]
     }
 
@@ -487,10 +470,8 @@ PluginComponent {
                     // fieldHeight); the Capture button matches it.
                     height: searchField.implicitHeight
 
-                    // The shared DankSearchField from dms-plugins: a DTextField
-                    // with the shell's pill shape, search icon, clear button
-                    // and themed cursor — a plain QtQuick.Controls TextField
-                    // draws a red default cursor and looks out of place.
+                    // Vendored DankSearchField (shared/): a plain
+                    // TextField draws a red default cursor here.
                     DankSearchField {
                         id: searchField
                         width: parent.width - captureButton.width - parent.spacing

@@ -366,24 +366,13 @@ def walk_structured(node, senses, examples, notes, tags, skip_glossary=False):
             senses.append(", ".join(items))
         return
     if role == "example-sentence":
-        ja = en = ""
-        for part in _descendants(node):
-            if not isinstance(part, dict):
-                continue
-            part_role = (part.get("data") or {}).get("content")
-            if part_role == "example-sentence-a":
-                ja = clean_text(collect_text(part.get("content")))
-            elif part_role == "example-sentence-b":
-                en = clean_text(collect_text(part.get("content")))
+        ja = descendant_text(node, "example-sentence-a")
+        en = descendant_text(node, "example-sentence-b")
         if ja:
             examples.append({"ja": ja, "en": en})
         return
     if role == "sense-note":
-        text = ""
-        for part in _descendants(node):
-            if isinstance(part, dict) and (part.get("data") or {}).get("content") == "sense-note-content":
-                text = clean_text(collect_text(part.get("content")))
-                break
+        text = descendant_text(node, "sense-note-content")
         if not text:
             text = clean_text(collect_text(node.get("content")))
             if text.startswith("Note"):
@@ -394,13 +383,8 @@ def walk_structured(node, senses, examples, notes, tags, skip_glossary=False):
     if role == "info-gloss":
         # Entries with no glossary list at all (iteration marks, etc.)
         # define themselves in an "Explanation" box instead.
-        text = ""
-        for part in _descendants(node):
-            if isinstance(part, dict) and (part.get("data") or {}).get("content") == "info-gloss-content":
-                text = clean_text(collect_text(part.get("content")))
-                break
-        if not text:
-            text = clean_text(collect_text(node.get("content")))
+        text = descendant_text(node, "info-gloss-content") \
+            or clean_text(collect_text(node.get("content")))
         if text:
             senses.append(text)
         return
@@ -444,6 +428,27 @@ def _descendants(node):
             yield from _descendants(content)
 
 
+def descendant_text(node, role):
+    """clean_text of the first descendant whose data.content is role,
+    or "" when there is none."""
+    for part in _descendants(node):
+        if isinstance(part, dict) and (part.get("data") or {}).get("content") == role:
+            return clean_text(collect_text(part.get("content")))
+    return ""
+
+
+def dedupe(items, key=None):
+    """Items in first-seen order, duplicates dropped (compared by
+    key(item) when given, else by the item itself)."""
+    seen, out = set(), []
+    for item in items:
+        k = key(item) if key else item
+        if k not in seen:
+            seen.add(k)
+            out.append(item)
+    return out
+
+
 def flatten_glossary(glossary):
     """One Yomitan glossary list -> {"senses", "examples", "notes",
     "tags"}: senses are plain definition strings (" | "-joined later),
@@ -465,14 +470,8 @@ def flatten_glossary(glossary):
                 walk_structured(item.get("content"), senses, examples, notes, tags)
             # "image" glossary items and [term, [rules]] deinflection
             # records carry no definition text; ignore them.
-    seen = set()
-    unique_tags = []
-    for tag in tags:
-        if tag not in seen:
-            seen.add(tag)
-            unique_tags.append(tag)
     return {"senses": senses, "examples": examples[:2],
-            "notes": notes[:2], "tags": unique_tags}
+            "notes": notes[:2], "tags": dedupe(tags)}
 
 
 def parse_redirect(glossary):
@@ -557,17 +556,19 @@ def term_bank_rows(zip_path, source, notes_by_tag):
                     + (term_tags or "").replace("\xa0", " ").split()
             else:  # jmnedict: the definition tag is the name type
                 tags = (def_tags or "").replace("\xa0", " ").split()
-            seen = set()
-            unique_tags = []
-            for tag in tags:
-                if tag not in seen:
-                    seen.add(tag)
-                    unique_tags.append(tag)
             extra = {"examples": flat["examples"], "notes": flat["notes"]}
-            yield (int(seq), expr, reading, glosses, " ".join(unique_tags),
+            yield (int(seq), expr, reading, glosses, " ".join(dedupe(tags)),
                    json.dumps(extra, ensure_ascii=False), source)
             count += 1
         progress(f"kanji-lookup: {source}: {member}: {count:,} entries")
+
+
+def stat_int(stats, key):
+    """int(stats[key]), or None when it is missing or not a number."""
+    try:
+        return int(stats[key])
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def kanji_bank_rows(zip_path):
@@ -578,16 +579,9 @@ def kanji_bank_rows(zip_path):
         for entry in iter_json_array(zip_path, member):
             char, onyomi, kunyomi, _tags, meanings, stats = entry
             stats = stats or {}
-
-            def as_int(key):
-                try:
-                    return int(stats[key])
-                except (KeyError, TypeError, ValueError):
-                    return None
-
             yield (char, ";".join(meanings), ";".join(onyomi.split()),
-                   ";".join(kunyomi.split()), as_int("strokes"),
-                   as_int("grade"), as_int("freq"))
+                   ";".join(kunyomi.split()), stat_int(stats, "strokes"),
+                   stat_int(stats, "grade"), stat_int(stats, "freq"))
             count += 1
         progress(f"kanji-lookup: kanjidic: {member}: {count:,} entries")
 
@@ -667,53 +661,35 @@ def merge_group(rows):
     reading_rules lists, per reading, only the spellings it occurs with
     (a reading that applies to every spelling is left unrestricted, as
     before); examples/notes dedupe, capped at 2 each."""
-    exprs, readings = [], []
-    seen_expr, seen_reading = set(), set()
-    senses, seen_senses = [], set()
-    examples, seen_examples = [], set()
-    notes, seen_notes = [], set()
-    tags, seen_tags = [], set()
+    exprs, readings, senses, examples, notes, tags = [], [], [], [], [], []
     pairs = {}
     source = rows[0][6]
     for _seq, expr, reading, glosses, tag_str, extra_json, row_source in rows:
         if row_source == "jitendex":
             source = "jitendex"
-        if expr not in seen_expr:
-            seen_expr.add(expr)
-            exprs.append(expr)
-        if reading and reading not in seen_reading:
-            seen_reading.add(reading)
+        exprs.append(expr)
+        if reading:
             readings.append(reading)
         pairs.setdefault(reading, set()).add(expr)
-        for sense in (glosses or "").split(" | "):
-            if sense and sense not in seen_senses:
-                seen_senses.add(sense)
-                senses.append(sense)
+        senses.extend(sense for sense in (glosses or "").split(" | ") if sense)
         try:
             extra = json.loads(extra_json or "{}")
         except ValueError:
             extra = {}
-        for example in extra.get("examples") or []:
-            key = example.get("ja")
-            if key and key not in seen_examples:
-                seen_examples.add(key)
-                examples.append(example)
-        for note in extra.get("notes") or []:
-            if note and note not in seen_notes:
-                seen_notes.add(note)
-                notes.append(note)
-        for tag in (tag_str or "").split():
-            if tag not in seen_tags:
-                seen_tags.add(tag)
-                tags.append(tag)
+        examples.extend(example for example in extra.get("examples") or []
+                        if example.get("ja"))
+        notes.extend(note for note in extra.get("notes") or [] if note)
+        tags.extend((tag_str or "").split())
     rules = {}
     for reading, spellings in pairs.items():
         if reading and set(spellings) != set(exprs):
             rules[reading] = sorted(spellings)
-    extra = {"examples": examples[:2], "notes": notes[:2]}
-    return (";".join(exprs), ";".join(readings), " | ".join(senses),
+    exprs, readings = dedupe(exprs), dedupe(readings)
+    extra = {"examples": dedupe(examples, key=lambda e: e.get("ja"))[:2],
+             "notes": dedupe(notes)[:2]}
+    return (";".join(exprs), ";".join(readings), " | ".join(dedupe(senses)),
             json.dumps(rules, ensure_ascii=False, separators=(",", ":")),
-            source, rows[0][0], " ".join(tags),
+            source, rows[0][0], " ".join(dedupe(tags)),
             json.dumps(extra, ensure_ascii=False))
 
 
@@ -754,6 +730,26 @@ def file_sha256(path):
         for chunk in iter(lambda: f.read(1 << 20), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def insert_term_meta(con, rows):
+    """Insert (term, reading, source, kind, value) rows into term_meta
+    in 5,000-row batches, ignoring duplicates; returns how many were
+    actually inserted."""
+    inserted = 0
+    batch = []
+    for row in rows:
+        batch.append(row)
+        if len(batch) >= 5000:
+            before = con.total_changes
+            con.executemany("INSERT OR IGNORE INTO term_meta VALUES (?,?,?,?,?)", batch)
+            inserted += con.total_changes - before
+            batch = []
+    if batch:
+        before = con.total_changes
+        con.executemany("INSERT OR IGNORE INTO term_meta VALUES (?,?,?,?,?)", batch)
+        inserted += con.total_changes - before
+    return inserted
 
 
 def main():
@@ -870,38 +866,14 @@ def main():
                 counts[s["id"]] = staged
             elif kind == "meta":
                 kind_meta = META_KIND[s["id"]]
-                inserted = 0
-                batch = []
-                for term, reading, value in meta_bank_rows(path, s["id"]):
-                    batch.append((term, reading, s["id"], kind_meta, value))
-                    if len(batch) >= 5000:
-                        before = con.total_changes
-                        con.executemany(
-                            "INSERT OR IGNORE INTO term_meta VALUES (?,?,?,?,?)", batch)
-                        inserted += con.total_changes - before
-                        batch = []
-                if batch:
-                    before = con.total_changes
-                    con.executemany("INSERT OR IGNORE INTO term_meta VALUES (?,?,?,?,?)", batch)
-                    inserted += con.total_changes - before
-                counts[s["id"]] = inserted
+                counts[s["id"]] = insert_term_meta(con, (
+                    (term, reading, s["id"], kind_meta, value)
+                    for term, reading, value in meta_bank_rows(path, s["id"])))
             elif kind == "pitch":
-                batch = []
-                inserted = 0
-                for term, reading, position in kanjium_pitch_rows(path):
-                    batch.append((term, reading, "kanjium", "pitch",
-                                  json.dumps({"position": position})))
-                    if len(batch) >= 5000:
-                        before = con.total_changes
-                        con.executemany(
-                            "INSERT OR IGNORE INTO term_meta VALUES (?,?,?,?,?)", batch)
-                        inserted += con.total_changes - before
-                        batch = []
-                if batch:
-                    before = con.total_changes
-                    con.executemany("INSERT OR IGNORE INTO term_meta VALUES (?,?,?,?,?)", batch)
-                    inserted += con.total_changes - before
-                counts[s["id"]] = inserted
+                counts[s["id"]] = insert_term_meta(con, (
+                    (term, reading, "kanjium", "pitch",
+                     json.dumps({"position": position}))
+                    for term, reading, position in kanjium_pitch_rows(path)))
         # Merge staged term entries by (source group, sequence) into words.
         progress("kanji-lookup: merging entries into words…")
         group = None

@@ -84,10 +84,8 @@ class LauncherFormatTests(unittest.TestCase):
             "glosses": "hello, good day, good afternoon",
         })
 
-    def test_parse_launcher_action_accepts_old_bare_term_form(self):
-        self.assertEqual(call("parseLauncherAction('kanji:火')"), {
-            "term": "火", "reading": "", "glosses": "",
-        })
+    def test_parse_launcher_action_rejects_non_json_forms(self):
+        self.assertIsNone(call("parseLauncherAction('kanji:火')"))
         self.assertIsNone(call("parseLauncherAction('open:火')"))
         self.assertIsNone(call("parseLauncherAction('kanji:{bad json')"))
         self.assertIsNone(call("parseLauncherAction(null)"))

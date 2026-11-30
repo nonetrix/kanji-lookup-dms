@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run a finite shell-plugin helper with bounded output and a hard deadline.
 
-Usage: bounded-run.py {lookup,ocr,probe,shortcut} COMMAND [ARG...]
+Usage: bounded-run.py {lookup,ocr,probe} COMMAND [ARG...]
 Output is buffered here, not in Quickshell, and forwarded only within the
 profile's byte budget. Timeout, overflow and cancellation kill the entire
 helper process group, including children which inherited its pipes.
@@ -21,7 +21,6 @@ PROFILES = {
     "lookup": (10, 1024 * 1024),
     "ocr": (120, 16 * 1024),
     "probe": (5, 1024),
-    "shortcut": (5, 1024 * 1024),
 }
 STDERR_LIMIT = 8192
 DIAGNOSTIC_RESERVE = 256

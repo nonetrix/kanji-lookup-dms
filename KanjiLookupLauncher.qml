@@ -6,26 +6,19 @@ import "scripts/result-format.js" as ResultFormat
 
 // Kanji Lookup launcher search provider for Dux / DMS.
 //
-// Type "kanji hello" in the launcher: the trigger ("kanji", changeable in
-// settings) strips off, the rest is looked up in the offline dictionary
-// via scripts/lookup-json.py, and each match becomes a row in the
-// launcher — the term with a small kanji glyph icon, reading + glosses
-// as the subtitle. (The manifest used to request tile viewMode, but
-// tiles all look alike when words share a first kanji, so list rows
-// it is.) Enter opens the panel on the word; the context menu offers
-// Copy word / Copy reading / Copy definition; Shift+Enter pastes the
-// term (getPasteText / getPasteArgs).
+// Type "kanji hello": the trigger ("kanji", changeable in settings)
+// strips off and the rest is looked up in the offline dictionary via
+// scripts/lookup-json.py; each match becomes a list row (term, reading
+// + glosses as the subtitle). Enter opens the panel on the word, the
+// context menu offers Copy word / Copy reading / Copy definition,
+// Shift+Enter pastes the term.
 //
-// getItems() is synchronous but a dictionary lookup is not, so while a
-// lookup runs it returns a "Searching…" row, and when the results land
-// it tells the launcher to ask again — via pluginService
-// .requestLauncherUpdate(), which is what DLauncherV2 listens to. (The
-// old code only emitted the itemsChanged signal, which nothing in
-// DLauncherV2 is wired to — that is why results showed up once and then
-// never again: a lookup finishing never refreshed the list.) Only one
-// lookup runs at a time: a newer query waits for the running one to
-// finish, then takes its place. A failed lookup shows a "Lookup failed"
-// row instead of silently returning nothing.
+// getItems() is synchronous but a lookup is not, so while one runs it
+// returns a "Searching…" row, and when results land it asks the
+// launcher to refresh via pluginService.requestLauncherUpdate() —
+// that is what DLauncherV2 listens to. One lookup runs at a time; a
+// newer query waits, then takes its place. A failed lookup shows a
+// "Lookup failed" row instead of silently returning nothing.
 QtObject {
     id: root
 
@@ -108,13 +101,11 @@ QtObject {
         }
     }
 
-    // Tell the launcher the results changed. DLauncherV2 refreshes on
-    // PluginService.requestLauncherUpdate; the itemsChanged signal is
-    // kept for the older launcher path.
-    // Named notifyResultsChanged, not resultsChanged: QML auto-generates
-    // a resultsChanged signal for the `results` property above, and a
-    // function with that name is a compile error that disables the
-    // whole plugin.
+    // DLauncherV2 refreshes on PluginService.requestLauncherUpdate; the
+    // itemsChanged signal is kept for the older launcher path. Named
+    // notifyResultsChanged, not resultsChanged: QML auto-generates a
+    // resultsChanged signal for the `results` property, and a function
+    // with that name is a compile error that disables the whole plugin.
     function notifyResultsChanged() {
         root.itemsChanged()
         if (root.pluginService && typeof root.pluginService.requestLauncherUpdate === "function")
@@ -164,10 +155,7 @@ QtObject {
     }
 
     function itemsFromResult(data) {
-        var words = []
-        if (data.main) words.push(data.main)
-        for (var i = 0; i < (data.related || []).length; i++)
-            words.push(data.related[i])
+        var words = (data.main ? [data.main] : []).concat(data.related || [])
         if (words.length === 0) {
             return [{
                 name: "No results found",
@@ -189,11 +177,6 @@ QtObject {
         if (action === "none") return
         if (action.indexOf("open:") === 0) {
             Quickshell.execDetached(["bash", root.scriptPath("open-word.sh"), action.slice(5)])
-            return
-        }
-        if (action.indexOf("copy:") === 0) {
-            Quickshell.execDetached(["dms", "cl", "copy", action.slice(5)])
-            root.showToast("Copied to clipboard")
             return
         }
         var word = ResultFormat.parseLauncherAction(action)
@@ -219,10 +202,19 @@ QtObject {
     }
 
     // Context menu actions use the DankGifSearch shape: { icon, text,
-    // closeLauncher, action: function }. (The old code returned
-    // { name, icon, action: "copy:..." }, which DLauncherV2 never
-    // calls — its executeAction only understands the built-in action
-    // strings, so custom actions must carry their own function.)
+    // closeLauncher, action: function } — the launcher only runs the
+    // built-in action strings itself, so custom actions carry a function.
+    function copyAction(text, value, toast) {
+        return {
+            icon: "content_copy",
+            text: text,
+            action: function () {
+                Quickshell.execDetached(["dms", "cl", "copy", value])
+                root.showToast(toast)
+            }
+        }
+    }
+
     function getContextMenuActions(item) {
         var word = ResultFormat.parseLauncherAction(item ? item.action : "")
         if (!word || !word.term) return []
@@ -233,34 +225,11 @@ QtObject {
             action: function () {
                 Quickshell.execDetached(["bash", root.scriptPath("open-word.sh"), word.term])
             }
-        }, {
-            icon: "content_copy",
-            text: "Copy word",
-            action: function () {
-                Quickshell.execDetached(["dms", "cl", "copy", word.term])
-                root.showToast("Copied " + word.term)
-            }
-        }]
-        if (word.reading) {
-            actions.push({
-                icon: "content_copy",
-                text: "Copy reading",
-                action: function () {
-                    Quickshell.execDetached(["dms", "cl", "copy", word.reading])
-                    root.showToast("Copied reading")
-                }
-            })
-        }
-        if (word.glosses) {
-            actions.push({
-                icon: "content_copy",
-                text: "Copy definition",
-                action: function () {
-                    Quickshell.execDetached(["dms", "cl", "copy", word.glosses])
-                    root.showToast("Copied definition")
-                }
-            })
-        }
+        }, root.copyAction("Copy word", word.term, "Copied " + word.term)]
+        if (word.reading)
+            actions.push(root.copyAction("Copy reading", word.reading, "Copied reading"))
+        if (word.glosses)
+            actions.push(root.copyAction("Copy definition", word.glosses, "Copied definition"))
         return actions
     }
 }

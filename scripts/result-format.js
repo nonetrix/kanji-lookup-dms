@@ -1,17 +1,15 @@
-// Shared result formatting for the Kanji Lookup widget and launcher.
-//
-// One source of truth for how a dictionary word's metadata is shown, so
-// the kanji cards, the main word card, the related rows and the launcher
-// rows all render the same labels. Pure functions, no I/O — unit-tested
-// in tests/test_result_format.py (run under node). Imported by QML as
-//   import "scripts/result-format.js" as ResultFormat
-// and by the launcher the same way; keep it plain JS (no .pragma library,
-// which node cannot parse) and never duplicate these formats inline.
+// Shared result formatting for the Kanji Lookup widget and launcher:
+// one source of truth for how a word's metadata is shown, so the kanji
+// cards, the main word card, the related rows and the launcher rows all
+// render the same labels. Pure functions, no I/O — unit-tested in
+// tests/test_result_format.py (run under node). Keep it plain JS (no
+// .pragma library, which node cannot parse) and never duplicate these
+// formats inline.
 
 // Pronunciation audio: Yomitan's Japanese audio defaults are
 // JapanesePod101 + Jisho.org, and both resolve to the JapanesePod101
-// audio endpoint (verified live: it 301-redirects to a real mp3 on the
-// Innovative Language CDN). Streamed only — nothing is downloaded.
+// audio endpoint (it 301-redirects to a real mp3). The clip is
+// downloaded and checked before it plays (see play-audio.py).
 var AUDIO_BASE = "https://assets.languagepod101.com/dictionary/japanese/audiomp3.php";
 
 function jlptLabel(level) {
@@ -67,9 +65,8 @@ function firstChar(term) {
     return text.length > 0 ? text.charAt(0) : "";
 }
 
-// The launcher item's action string carries the word payload as JSON,
-// so executeItem / getContextMenuActions / getPasteText can all read the
-// term, reading and glosses without a second lookup.
+// The action string carries the word payload as JSON, so the launcher
+// can read the term, reading and glosses without a second lookup.
 function launcherAction(word) {
     return "kanji:" + JSON.stringify({
         term: word.term || "",
@@ -78,21 +75,15 @@ function launcherAction(word) {
     });
 }
 
-// Accepts the current "kanji:{json}" form and the old "kanji:term" form.
+// The launcher action string, or null when it is not one of ours.
 function parseLauncherAction(action) {
-    if (typeof action !== "string") return null;
-    var prefix = "kanji:";
-    if (action.indexOf(prefix) !== 0) return null;
-    var payload = action.slice(prefix.length);
-    if (payload.charAt(0) === "{") {
-        try {
-            var data = JSON.parse(payload);
-            return { term: data.term || "", reading: data.reading || "", glosses: data.glosses || "" };
-        } catch (e) {
-            return null;
-        }
+    if (typeof action !== "string" || action.indexOf("kanji:{") !== 0) return null;
+    try {
+        var data = JSON.parse(action.slice("kanji:".length));
+        return { term: data.term || "", reading: data.reading || "", glosses: data.glosses || "" };
+    } catch (e) {
+        return null;
     }
-    return { term: payload, reading: "", glosses: "" };
 }
 
 // A full launcher item for one word, shown as a list row: the term
