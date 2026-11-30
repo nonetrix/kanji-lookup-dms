@@ -372,7 +372,10 @@ PluginComponent {
 
     Process {
         id: setupLauncher
-        command: ["xdg-terminal-exec", "-e", root.setupPath()]
+        // Invoke bash explicitly: the script may live in a Nix store or
+        // other read-only checkout where it has no +x bit, and a direct
+        // execve would fail with EACCES there.
+        command: ["xdg-terminal-exec", "-e", "bash", root.setupPath()]
     }
 
     // ---- popout ----

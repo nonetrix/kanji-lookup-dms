@@ -31,7 +31,7 @@ JLPT levels from community study lists (see resources/README.md).
 ```sh
 git clone https://github.com/nonetrix/kanji-lookup-dms ~/.config/dms/plugins/kanjiLookup
 # or: clone it anywhere, then run its setup.sh — it symlinks it in for you
-~/.config/dms/plugins/kanjiLookup/setup.sh
+bash ~/.config/dms/plugins/kanjiLookup/setup.sh
 ```
 
 Then in DMS: Settings → Plugins → Scan → enable **Kanji Lookup**, and add
@@ -56,7 +56,7 @@ Until the dictionaries are built, the panel opens with a **Run setup**
 button; it opens the wizard in a terminal. You can also start it by hand:
 
 ```sh
-~/.config/dms/plugins/kanjiLookup/setup.sh
+bash ~/.config/dms/plugins/kanjiLookup/setup.sh
 ```
 
 ## Use
@@ -68,14 +68,22 @@ plugin installs them silently.
 
 ```sh
 # Hyprland (~/.config/hypr/hyprland.conf)
-bind = SUPER SHIFT, J, exec, ~/.config/dms/plugins/kanjiLookup/scripts/trigger.sh
+bind = SUPER SHIFT, J, exec, bash ~/.config/dms/plugins/kanjiLookup/scripts/trigger.sh
 
 # niri (~/.config/niri/config.kdl)
-Mod+Shift+J { spawn "sh" "-c" "~/.config/dms/plugins/kanjiLookup/scripts/trigger.sh"; }
+Mod+Shift+J { spawn "sh" "-c" "bash ~/.config/dms/plugins/kanjiLookup/scripts/trigger.sh"; }
 
 # sway (~/.config/sway/config)
-bindsym $mod+Shift+j exec ~/.config/dms/plugins/kanjiLookup/scripts/trigger.sh
+bindsym $mod+Shift+j exec bash ~/.config/dms/plugins/kanjiLookup/scripts/trigger.sh
 ```
+
+All snippets invoke the scripts through `bash` on purpose: the plugin
+may live in a Nix store or another read-only checkout where the scripts
+have no `+x` bit, and executing them directly would fail with `EACCES`.
+The same applies to `setup.sh` — always run it as `bash setup.sh`, and
+the widget's **Run setup** button does that too. `setup.sh` also leaves
+an existing symlink at `~/.config/dms/plugins/kanjiLookup` alone, so it
+never clobbers a Home Manager-managed link.
 
 `scripts/trigger.sh` is the keybind entry point. It reads the primary
 selection and clipboard, hands both to the plugin daemon
@@ -200,6 +208,16 @@ What changed vs the Omarchy original, and what is still uncertain:
   or `omarchy pkg` / `omarchy plugin`. It prints install commands for
   Arch / Debian / Fedora / NixOS and keybind snippets for Hyprland /
   niri / sway, and symlinks the plugin into `~/.config/dms/plugins/`.
+  It leaves an existing symlink there alone (e.g. one Home Manager
+  manages) instead of replacing it with a direct link.
+- **No exec bit required:** every script the shell launches is invoked
+  through an explicit interpreter (`bash` for `.sh`, `python3` for
+  `.py`), including the widget's **Run setup** button and all keybind
+  snippets, so the plugin works from a read-only checkout such as a Nix
+  store where the files are `-r--r--r--`. Note the git tree itself still
+  lists the scripts as non-executable (the snapshot push used to publish
+  this repo does not record file modes); the interpreter-explicit
+  invocations are what make that irrelevant.
 - **Unchanged engine:** `scripts/lookup-json.py`, `scripts/build-db.py`,
   `scripts/ocr.sh`, `scripts/bounded-run.py`,
   `scripts/selection-state.js`, `scripts/word-navigation.js`,

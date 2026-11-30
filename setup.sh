@@ -78,7 +78,12 @@ fi
 say ""
 if [[ "$PLUGIN_DIR" != "$TARGET_DIR" ]]; then
     mkdir -p "$DMS_PLUGINS_DIR"
-    if [[ -d $TARGET_DIR && ! -L $TARGET_DIR ]]; then
+    if [[ -L $TARGET_DIR ]]; then
+        # e.g. Home Manager manages this link: never replace it with a
+        # direct link to the resolved store path (readlink -f above), or
+        # the next nixos-rebuild would just put its own link back anyway.
+        say "Plugin already linked at $TARGET_DIR -> $(readlink "$TARGET_DIR"); leaving it alone."
+    elif [[ -d $TARGET_DIR ]]; then
         say "Plugin already installed at $TARGET_DIR (a real directory, not a link)."
         say "Update it by copying this checkout over it, or remove it to link instead."
     else
@@ -105,13 +110,13 @@ say "Shortcut: bind scripts/trigger.sh in your compositor (default $DEFAULT_KEY)
 say "It looks up the freshest selection, or starts an OCR capture."
 say ""
 say "Hyprland (~/.config/hypr/hyprland.conf):"
-say "  bind = $DEFAULT_KEY, exec, $PLUGIN_DIR/scripts/trigger.sh"
+say "  bind = $DEFAULT_KEY, exec, bash $PLUGIN_DIR/scripts/trigger.sh"
 say ""
 say "niri (~/.config/niri/config.kdl):"
-say "  Mod+Shift+J { spawn \"sh\" \"-c\" \"$PLUGIN_DIR/scripts/trigger.sh\"; }"
+say "  Mod+Shift+J { spawn \"sh\" \"-c\" \"bash $PLUGIN_DIR/scripts/trigger.sh\"; }"
 say ""
 say "sway (~/.config/sway/config):"
-say "  bindsym \$mod+Shift+j exec $PLUGIN_DIR/scripts/trigger.sh"
+say "  bindsym \$mod+Shift+j exec bash $PLUGIN_DIR/scripts/trigger.sh"
 say ""
 say "Done. Click the 辞 widget in the bar, or press the shortcut."
 [[ -f $DATA_DIR/jmdict.db ]] || say "Dictionaries still missing: python3 $PLUGIN_DIR/scripts/build-db.py"
