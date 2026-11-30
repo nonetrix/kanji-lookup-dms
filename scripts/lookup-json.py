@@ -9,6 +9,7 @@ The database is the one built by build-db.py, or KANJI_LOOKUP_DB when set.
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 import sys
@@ -42,6 +43,23 @@ def ideographs(text):
             if len(result) == KANJI_LIMIT:
                 break
     return result
+
+
+def is_kana(char):
+    return unicodedata.name(char, "").startswith(("HIRAGANA", "KATAKANA"))
+
+
+def has_japanese(text):
+    return any(is_ideograph(char) or is_kana(char) for char in text)
+
+
+def gloss_parts(glosses):
+    """Individual English glosses: senses are joined with " | ", glosses
+    inside a sense with ", " (see build-db.py)."""
+    parts = []
+    for sense in (glosses or "").split(" | "):
+        parts.extend(part.strip() for part in sense.split(",") if part.strip())
+    return parts
 
 
 def fix_one_vs_prolonged(query):
@@ -190,6 +208,48 @@ def find_direct(con, query, exclude_id=None):
     return [row for _, row in ranked[:RESULT_LIMIT]]
 
 
+def english_rank(row, query):
+    """Rank a row by its best English gloss match: an exact whole gloss,
+    then a gloss starting with the query as a whole word, then a gloss
+    containing it as a whole word. Returns None when no gloss matches,
+    so a substring spanning glosses (or inside a longer word) never
+    counts — "hell" must not match "hello", "cat" must not match
+    "catch"."""
+    wanted = query.lower()
+    best = None
+    for gloss in gloss_parts(row["glosses"]):
+        text = gloss.lower()
+        if text == wanted:
+            rank = (0, len(text), row["id"])
+        elif (text.startswith(wanted) and len(text) > len(wanted)
+                and not text[len(wanted)].isalnum()):
+            rank = (1, len(text), row["id"])
+        elif re.search(r"\b" + re.escape(wanted) + r"\b", text):
+            rank = (2, len(text), row["id"])
+        else:
+            continue
+        if best is None or rank < best:
+            best = rank
+    return best
+
+
+def find_english(con, query):
+    # SQL narrows the scan; Python verifies whole-gloss matches, so a
+    # substring spanning two glosses cannot appear as a match. LIKE is
+    # case-insensitive for ASCII in SQLite, so "HELLO" finds "hello".
+    pattern = like_literal(query)
+    rows = con.execute(
+        """SELECT id, kanji, reading, glosses, reading_rules FROM words
+           WHERE glosses LIKE ? ESCAPE '\\'
+           LIMIT ?""",
+        (pattern, CANDIDATE_LIMIT),
+    ).fetchall()
+    ranked = [(english_rank(row, query), row) for row in rows]
+    ranked = [(rank, row) for rank, row in ranked if rank is not None]
+    ranked.sort(key=lambda pair: pair[0])
+    return [row for _, row in ranked[:RESULT_LIMIT]]
+
+
 def find_embedded(con, query):
     """OCR sentence fallback: find dictionary forms literally inside query."""
     ranked = []
@@ -255,6 +315,8 @@ def lookup(con, query, entry_id=None):
     if not query:
         return result
     resolver = KanjiResolver(con)
+    english_extra = []
+    english_main = False
     if entry_id is not None:
         main_row = con.execute(
             "SELECT id, kanji, reading, glosses, reading_rules FROM words WHERE id = ?", (entry_id,)
@@ -271,12 +333,23 @@ def lookup(con, query, entry_id=None):
                 if candidate is not None:
                     query = variant
                     main_row = candidate
+        # English (Latin-script) queries: the glosses column already holds
+        # the English meanings, so no rebuild is needed. Only when the
+        # query has no Japanese characters at all and no Japanese entry
+        # matched, so Japanese behaviour is unchanged.
+        if main_row is None and not has_japanese(query):
+            english_rows = find_english(con, query)
+            if english_rows:
+                main_row = english_rows[0]
+                english_extra = english_rows[1:]
+                english_main = True
 
     if main_row is not None:
         main = word_object(main_row, query, resolver)
         is_reading_match = (entry_id is None and query not in main["spellings"]
                             and query in main["readings"])
-        result["matchKind"] = "reading" if is_reading_match else "exact"
+        result["matchKind"] = ("english" if english_main else
+                               "reading" if is_reading_match else "exact")
         result["main"] = main
         result["kanji"] = main["kanji"]
         focus = main["term"]
@@ -288,6 +361,8 @@ def lookup(con, query, entry_id=None):
                           if query in alternatives(row["reading"])]
             append_unseen(related, homophones, seen)
         append_unseen(related, find_direct(con, focus, main_row["id"]), seen)
+        if len(related) < RESULT_LIMIT:
+            append_unseen(related, english_extra, seen)
         if len(related) < RESULT_LIMIT:
             append_unseen(related, fill_shared_kanji(
                 con, focus, seen, RESULT_LIMIT - len(related)), seen)

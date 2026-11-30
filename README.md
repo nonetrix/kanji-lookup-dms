@@ -100,6 +100,13 @@ enlarged copy of the selection, which fixes outlined text on bright
 backgrounds. Recognition is still imperfect on stylized fonts or clipped
 characters.
 
+English works too: type an English word and it searches the dictionary's
+English glosses — `hello` finds 今日は (こんにちは), `good morning` finds
+おはよう. Matches are whole glosses (or whole words inside one), so `hell`
+won't match `hello`. Japanese matches always rank first; English is only
+searched when the query has no Japanese characters and nothing Japanese
+matched. No stemming yet, so `cats` won't find `cat`.
+
 The CLI uses the same lookup as the panel:
 
 ```sh
@@ -217,6 +224,12 @@ What changed vs the Omarchy original, and what is still uncertain:
   niri / sway, and symlinks the plugin into `~/.config/dms/plugins/`.
   It leaves an existing symlink there alone (e.g. one Home Manager
   manages) instead of replacing it with a direct link.
+- **English search:** `lookup-json.py` also searches the English glosses
+  (`find_english`, match kind `"english"`): whole-gloss matches first,
+  then whole-word matches, case-insensitive, capped like every other
+  search. It only runs for queries with no Japanese characters and no
+  Japanese match, so Japanese behaviour is unchanged, and it needs no
+  dictionary rebuild — the glosses were already in the DB.
 - **No exec bit required:** every script the shell launches is invoked
   through an explicit interpreter (`bash` for `.sh`, `python3` for
   `.py`), including the widget's **Run setup** button and all keybind

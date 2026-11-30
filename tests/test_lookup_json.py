@@ -38,6 +38,9 @@ WORDS = [
     (22, "ラーメン", "らーめん", "ramen"),
     (23, "コーヒー豆", "コーヒーまめ", "coffee beans; the ー is legitimate"),
     (24, "一ヶ月", "いっかげつ", "one month; the 一 is legitimate"),
+    (25, "今日は", "こんにちは;こんにちわ", "hello, good day, good afternoon"),
+    (26, "やあ", "やあ", "hello, hi"),
+    (27, "おはよう", "おはよう", "good morning"),
 ]
 KANJI = [
     ("読", "read;reading", "ドク", "よ.む", 14, None),
@@ -233,6 +236,32 @@ class JsonLookupTests(unittest.TestCase):
                 data = self.result(query)
                 self.assertEqual((data["matchKind"], data["main"]["term"]),
                                  ("exact", query))
+
+    def test_english_gloss_search_returns_japanese_entry(self):
+        data = self.result("hello")
+        self.assertEqual((data["query"], data["matchKind"]), ("hello", "english"))
+        self.assertEqual(data["main"]["id"], "25")
+        self.assertEqual(data["main"]["term"], "今日は")
+        self.assertEqual(data["main"]["reading"], "こんにちは")
+        self.assertEqual([k["char"] for k in data["kanji"]], ["今", "日"])
+        self.assertIn("26", [w["id"] for w in data["related"]])
+
+    def test_english_multiword_gloss_and_case(self):
+        self.assertEqual(self.result("good afternoon")["main"]["id"], "25")
+        self.assertEqual(self.result("HELLO")["main"]["id"], "25")
+        self.assertEqual(self.result("good morning")["main"]["id"], "27")
+
+    def test_english_partial_words_do_not_match(self):
+        for query in ("hell", "cat"):
+            with self.subTest(query=query):
+                data = self.result(query)
+                self.assertEqual((data["matchKind"], data["main"]), ("none", None))
+        # "day" is a whole word inside "good day".
+        self.assertEqual(self.result("day")["main"]["id"], "25")
+
+    def test_japanese_query_still_wins_over_english(self):
+        data = self.result("こんにちは")
+        self.assertEqual((data["matchKind"], data["main"]["id"]), ("reading", "25"))
 
     def test_embedded_sentence_fallback_uses_longest_words_first(self):
         data = self.result("日本語を勉強しています")
