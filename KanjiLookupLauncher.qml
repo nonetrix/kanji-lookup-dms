@@ -2,24 +2,29 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Services
+import "scripts/result-format.js" as ResultFormat
 
 // Kanji Lookup launcher search provider for Dux / DMS.
 //
 // Type "kanji hello" in the launcher: the trigger ("kanji", changeable in
 // settings) strips off, the rest is looked up in the offline dictionary
-// via scripts/lookup-json.py, and each match becomes a launcher item.
-// Picking one hands the word to the plugin daemon (dms ipc call
-// kanjiLookup lookup) and opens the bar widget popout on it
-// (scripts/open-word.sh).
+// via scripts/lookup-json.py, and each match becomes a tile in the
+// launcher — the term as a big kanji glyph, reading + glosses underneath
+// (same tile style as DankGifSearch: the manifest requests tile viewMode,
+// enforced). Enter copies the term to the clipboard; the context menu
+// offers Open in Kanji Lookup / Copy reading / Copy definition;
+// Shift+Enter pastes the term (getPasteText / getPasteArgs).
 //
-// Follows the bundled LauncherExample / LauncherImageExample plugins and
-// the kaomojiPicker launcher in hthienloc/dms-plugins: a plain QtObject
-// with pluginService, trigger, itemsChanged, getItems and executeItem.
-// getItems() is synchronous but a dictionary lookup is not, so it returns
-// the last completed results immediately and runs the lookup in the
-// background; itemsChanged() tells the launcher to ask again when the new
-// results land. Only one lookup runs at a time: a newer query waits for
-// the running one to finish, then takes its place.
+// getItems() is synchronous but a dictionary lookup is not, so while a
+// lookup runs it returns a "Searching…" tile, and when the results land
+// it tells the launcher to ask again — via pluginService
+// .requestLauncherUpdate(), which is what DLauncherV2 listens to. (The
+// old code only emitted the itemsChanged signal, which nothing in
+// DLauncherV2 is wired to — that is why results showed up once and then
+// never again: a lookup finishing never refreshed the list.) Only one
+// lookup runs at a time: a newer query waits for the running one to
+// finish, then takes its place. A failed lookup shows a "Lookup failed"
+// tile instead of silently returning nothing.
 QtObject {
     id: root
 
@@ -37,6 +42,11 @@ QtObject {
 
     function scriptPath(name) {
         return String(Qt.resolvedUrl("scripts/" + name)).replace(/^file:\/\//, "")
+    }
+
+    function showToast(message) {
+        if (typeof ToastService !== "undefined")
+            ToastService.showInfo("Kanji Lookup", message)
     }
 
     Component.onCompleted: {
@@ -68,7 +78,7 @@ QtObject {
                     root.results = root.itemsFromResult(JSON.parse(String(lookupOut.text || "{}")))
                 } catch (e) {
                     console.warn("KanjiLookup launcher: bad lookup output:", e)
-                    root.results = []
+                    root.results = [root.lookupFailedItem("Invalid dictionary response")]
                 }
             } else {
                 var err = String(lookupErr.text || "").trim()
@@ -84,7 +94,7 @@ QtObject {
                     }]
                 } else {
                     console.warn("KanjiLookup launcher: lookup failed:", err.split("\n")[0])
-                    root.results = []
+                    root.results = [root.lookupFailedItem(err.split("\n")[0] || ("lookup failed (" + exitCode + ")"))]
                 }
             }
             // A newer query arrived while this one ran: look that up next
@@ -93,8 +103,17 @@ QtObject {
                 root.startLookup(root.currentQuery)
                 return
             }
-            root.itemsChanged()
+            root.resultsChanged()
         }
+    }
+
+    // Tell the launcher the results changed. DLauncherV2 refreshes on
+    // PluginService.requestLauncherUpdate; the itemsChanged signal is
+    // kept for the older launcher path.
+    function resultsChanged() {
+        root.itemsChanged()
+        if (root.pluginService && typeof root.pluginService.requestLauncherUpdate === "function")
+            root.pluginService.requestLauncherUpdate(root.pluginId)
     }
 
     function startLookup(query) {
@@ -102,6 +121,26 @@ QtObject {
         lookupProc.command = ["python3", root.scriptPath("bounded-run.py"), "lookup",
             "python3", root.scriptPath("lookup-json.py"), "--", query]
         lookupProc.running = true
+    }
+
+    function searchingItem(query) {
+        return [{
+            name: "Searching…",
+            icon: "material:hourglass_empty",
+            comment: query,
+            action: "none",
+            categories: ["Kanji Lookup"]
+        }]
+    }
+
+    function lookupFailedItem(detail) {
+        return {
+            name: "Dictionary lookup failed",
+            icon: "material:error",
+            comment: detail,
+            action: "none",
+            categories: ["Kanji Lookup"]
+        }
     }
 
     function getItems(query) {
@@ -116,7 +155,7 @@ QtObject {
         root.results = []
         if (!lookupProc.running)
             root.startLookup(q)
-        return root.results
+        return root.searchingItem(q)
     }
 
     function itemsFromResult(data) {
@@ -124,40 +163,93 @@ QtObject {
         if (data.main) words.push(data.main)
         for (var i = 0; i < (data.related || []).length; i++)
             words.push(data.related[i])
-        var items = []
-        for (var j = 0; j < words.length && items.length < root.maxItems; j++) {
-            var word = words[j]
-            var reading = word.reading || ""
-            var comment = reading ? reading + " — " + (word.glosses || "") : (word.glosses || "")
-            items.push({
-                name: word.term,
-                icon: "material:translate",
-                comment: comment,
-                action: "kanji:" + word.term,
+        if (words.length === 0) {
+            return [{
+                name: "No results found",
+                icon: "material:search_off",
+                comment: "Try a different word",
+                action: "none",
                 categories: ["Kanji Lookup"]
-            })
+            }]
         }
+        var items = []
+        for (var j = 0; j < words.length && items.length < root.maxItems; j++)
+            items.push(ResultFormat.launcherItem(words[j]))
         return items
     }
 
     function executeItem(item) {
         if (!item || !item.action) return
-        var parts = String(item.action).split(":")
-        var type = parts[0]
-        var data = parts.slice(1).join(":")
-        if (type === "kanji" || type === "open") {
-            Quickshell.execDetached(["bash", root.scriptPath("open-word.sh"), data])
-        } else if (type === "copy") {
-            Quickshell.execDetached(["dms", "cl", "copy", data])
-            if (typeof ToastService !== "undefined")
-                ToastService.showInfo("Kanji Lookup", "Copied to clipboard")
-        } else {
-            console.warn("KanjiLookup launcher: unknown action type:", type)
+        var action = String(item.action)
+        if (action === "none") return
+        if (action.indexOf("open:") === 0) {
+            Quickshell.execDetached(["bash", root.scriptPath("open-word.sh"), action.slice(5)])
+            return
         }
+        if (action.indexOf("copy:") === 0) {
+            Quickshell.execDetached(["dms", "cl", "copy", action.slice(5)])
+            root.showToast("Copied to clipboard")
+            return
+        }
+        var word = ResultFormat.parseLauncherAction(action)
+        if (!word || !word.term) {
+            console.warn("KanjiLookup launcher: unknown action:", action)
+            return
+        }
+        // Enter on a word tile copies the term (the context menu opens
+        // it in the widget instead).
+        Quickshell.execDetached(["dms", "cl", "copy", word.term])
+        root.showToast("Copied " + word.term)
     }
 
+    // Shift+Enter pastes the term into the focused window (same shape as
+    // DankGifSearch: the launcher runs the returned command, then pastes).
+    function getPasteText(item) {
+        var word = ResultFormat.parseLauncherAction(item ? item.action : "")
+        return word && word.term ? word.term : null
+    }
+
+    function getPasteArgs(item) {
+        var text = root.getPasteText(item)
+        return text ? ["dms", "cl", "copy", text] : null
+    }
+
+    // Context menu actions use the DankGifSearch shape: { icon, text,
+    // closeLauncher, action: function }. (The old code returned
+    // { name, icon, action: "copy:..." }, which DLauncherV2 never
+    // calls — its executeAction only understands the built-in action
+    // strings, so custom actions must carry their own function.)
     function getContextMenuActions(item) {
-        if (!item || !item.name) return []
-        return [{ name: "Copy", icon: "material:content_copy", action: "copy:" + item.name }]
+        var word = ResultFormat.parseLauncherAction(item ? item.action : "")
+        if (!word || !word.term) return []
+        var actions = [{
+            icon: "open_in_new",
+            text: "Open in Kanji Lookup",
+            closeLauncher: true,
+            action: function () {
+                Quickshell.execDetached(["bash", root.scriptPath("open-word.sh"), word.term])
+            }
+        }]
+        if (word.reading) {
+            actions.push({
+                icon: "content_copy",
+                text: "Copy reading",
+                action: function () {
+                    Quickshell.execDetached(["dms", "cl", "copy", word.reading])
+                    root.showToast("Copied reading")
+                }
+            })
+        }
+        if (word.glosses) {
+            actions.push({
+                icon: "content_copy",
+                text: "Copy definition",
+                action: function () {
+                    Quickshell.execDetached(["dms", "cl", "copy", word.glosses])
+                    root.showToast("Copied definition")
+                }
+            })
+        }
+        return actions
     }
 }
