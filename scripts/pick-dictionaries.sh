@@ -17,7 +17,7 @@
 # is none yet, and never prompt.
 set -euo pipefail
 
-PLUGIN_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+PLUGIN_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 DATA_DIR="$HOME/.local/share/kanji-lookup"
 SELECTION_FILE="$DATA_DIR/dictionaries.json"
 BUILD_DB="$PLUGIN_DIR/scripts/build-db.py"
