@@ -24,6 +24,13 @@ CANDIDATE_LIMIT = 500
 ENGLISH_CANDIDATE_LIMIT = 5000
 KANJI_LIMIT = 32
 QUERY_LIMIT = 4096
+# Every word-row query selects the same columns: the v2 schema carries
+# the dictionary source, tag codes and structured extras (examples,
+# notes) alongside the searchable text.
+WORD_COLUMNS = "id, kanji, reading, glosses, reading_rules, source, tags, extra"
+# find_embedded's SQL pre-filter is a superset of the Python check, so
+# it only needs enough distinct query characters to narrow the scan.
+EMBEDDED_CHAR_LIMIT = 64
 
 
 def alternatives(value):
@@ -107,13 +114,14 @@ class KanjiResolver:
     def one(self, char):
         if char not in self.cache:
             row = self.con.execute(
-                'SELECT char, meanings, "on", kun, strokes, grade FROM kanji WHERE char = ?',
+                'SELECT char, meanings, "on", kun, strokes, grade, freq FROM kanji WHERE char = ?',
                 (char,),
             ).fetchone()
             if row is None:
                 self.cache[char] = {
                     "char": char, "meanings": "", "on": "", "kun": "",
-                    "strokes": None, "grade": None, "jlpt": self.jlpt_levels.get(char),
+                    "strokes": None, "grade": None, "freq": None,
+                    "jlpt": self.jlpt_levels.get(char),
                     "unavailable": True,
                 }
             else:
@@ -121,6 +129,7 @@ class KanjiResolver:
                     "char": row["char"], "meanings": row["meanings"] or "",
                     "on": row["on"] or "", "kun": row["kun"] or "",
                     "strokes": row["strokes"], "grade": row["grade"],
+                    "freq": row["freq"],
                     "jlpt": self.jlpt_levels.get(char),
                 }
         return self.cache[char]
@@ -147,16 +156,68 @@ def word_object(row, query, resolver):
     else:
         reading = query if query in readings else (readings[0] if readings else "")
         term = reading
+    try:
+        extra = json.loads(row["extra"] or "{}")
+    except ValueError:
+        extra = {}
+    if not isinstance(extra, dict):
+        extra = {}
     return {
         "id": str(row["id"]), "term": term, "reading": reading,
         "glosses": row["glosses"] or "", "spellings": spellings,
         "readings": readings, "kanji": resolver.in_text(term),
+        "source": row["source"] or "", "tags": row["tags"] or "",
+        "examples": extra.get("examples") or [],
+        "notes": extra.get("notes") or [],
+        # Filled in by attach_meta after the search: pitch position
+        # (0 = flat), per-source frequency ranks, word JLPT level.
+        "pitch": None, "freq": {}, "jlpt": None,
     }
+
+
+def attach_meta(con, words):
+    """Attach pitch, frequency and JLPT level from term_meta to the
+    word objects, in one query for all of them. A meta row matches its
+    word's (term, reading); rows stored with an empty reading (frequency
+    lists that give no reading, e.g. JPDB's の) match any reading of
+    that term, with an exact-reading row winning over the fallback."""
+    pairs = [(word["term"], word["reading"]) for word in words]
+    if not pairs:
+        return
+    terms = sorted({term for term, _ in pairs})
+    placeholders = ", ".join("?" for _ in terms)
+    by_pair = {}
+    fallback = {}
+    for row in con.execute(
+            f"SELECT term, reading, source, kind, value FROM term_meta WHERE term IN ({placeholders})",
+            terms):
+        try:
+            value = json.loads(row["value"])
+        except ValueError:
+            continue
+        if not isinstance(value, dict):
+            continue
+        key = (row["term"], row["reading"])
+        if row["reading"]:
+            by_pair.setdefault(key, []).append((row["source"], row["kind"], value))
+        else:
+            fallback.setdefault(row["term"], []).append((row["source"], row["kind"], value))
+    for word in words:
+        entries = by_pair.get((word["term"], word["reading"])) \
+            or fallback.get(word["term"], [])
+        for source, kind, value in entries:
+            if kind == "pitch" and isinstance(value.get("position"), int):
+                word["pitch"] = value["position"]
+            elif kind == "freq" and isinstance(value.get("rank"), int):
+                word["freq"][source] = {"rank": value["rank"],
+                                        "display": value.get("display") or str(value["rank"])}
+            elif kind == "jlpt" and isinstance(value.get("level"), int):
+                word["jlpt"] = value["level"]
 
 
 def find_exact(con, query):
     rows = con.execute(
-        """SELECT id, kanji, reading, glosses, reading_rules FROM words
+        f"""SELECT {WORD_COLUMNS} FROM words
            WHERE instr(';' || COALESCE(kanji, '') || ';', ';' || ? || ';') > 0
               OR instr(';' || COALESCE(reading, '') || ';', ';' || ? || ';') > 0
            ORDER BY CASE WHEN instr(';' || COALESCE(kanji, '') || ';',
@@ -186,7 +247,7 @@ def find_direct(con, query, exclude_id=None):
     # substring spanning a semicolon cannot appear as a dictionary match.
     pattern = like_literal(query)
     rows = con.execute(
-        """SELECT id, kanji, reading, glosses, reading_rules FROM words
+        f"""SELECT {WORD_COLUMNS} FROM words
            WHERE kanji LIKE ? ESCAPE '\\' OR reading LIKE ? ESCAPE '\\'
            ORDER BY CASE
              WHEN instr(';' || COALESCE(kanji, '') || ';', ';' || ? || ';') > 0 THEN 0
@@ -261,7 +322,7 @@ def find_english(con, query):
     # the scan at 500 could drop the best entry before it is ranked.
     pattern = like_literal(query)
     rows = con.execute(
-        """SELECT id, kanji, reading, glosses, reading_rules FROM words
+        f"""SELECT {WORD_COLUMNS} FROM words
            WHERE glosses LIKE ? ESCAPE '\\'
            LIMIT ?""",
         (pattern, ENGLISH_CANDIDATE_LIMIT),
@@ -273,9 +334,31 @@ def find_english(con, query):
 
 
 def find_embedded(con, query):
-    """OCR sentence fallback: find dictionary forms literally inside query."""
+    """OCR sentence fallback: find dictionary forms literally inside query.
+    A SQL pre-filter narrows the scan to rows whose kanji contains any
+    query ideograph or whose reading contains any query character — a
+    superset of the Python check below, so results are identical to a
+    full scan. The pre-filter fetches only id, kanji and reading (the
+    glosses and extras are the bulk of the table); full rows are
+    fetched afterwards, for the winners only."""
+    chars = []
+    seen = set()
+    for char in query:
+        if (is_ideograph(char) or is_kana(char)) and char not in seen:
+            seen.add(char)
+            chars.append(char)
+            if len(chars) >= EMBEDDED_CHAR_LIMIT:
+                break
+    if not chars:
+        return []
+    where = " OR ".join(
+        "(kanji LIKE ? ESCAPE '\\' OR reading LIKE ? ESCAPE '\\')" for _ in chars)
+    patterns = []
+    for char in chars:
+        patterns.extend([like_literal(char), like_literal(char)])
     ranked = []
-    for row in con.execute("SELECT id, kanji, reading, glosses, reading_rules FROM words"):
+    for row in con.execute(
+            f"SELECT id, kanji, reading FROM words WHERE {where}", patterns):
         spellings = alternatives(row["kanji"])
         # Ignore one-character matches, not whole entries: kana-only words and
         # longer alternate spellings still belong in the sentence results.
@@ -283,11 +366,19 @@ def find_embedded(con, query):
         reading_matches = [part for part in alternatives(row["reading"])
                            if len(part) >= 2 and part in query]
         if spelling_matches:
-            ranked.append(((0, -max(map(len, spelling_matches)), row["id"]), row))
+            ranked.append(((0, -max(map(len, spelling_matches)), row["id"]), row["id"]))
         elif reading_matches:
-            ranked.append(((1, -max(map(len, reading_matches)), row["id"]), row))
+            ranked.append(((1, -max(map(len, reading_matches)), row["id"]), row["id"]))
     ranked.sort(key=lambda pair: pair[0])
-    return [row for _, row in ranked[:RESULT_LIMIT]]
+    winners = [row_id for _, row_id in ranked[:RESULT_LIMIT]]
+    if not winners:
+        return []
+    placeholders = ", ".join("?" for _ in winners)
+    rows = con.execute(
+        f"SELECT {WORD_COLUMNS} FROM words WHERE id IN ({placeholders})",
+        winners).fetchall()
+    by_id = {row["id"]: row for row in rows}
+    return [by_id[row_id] for row_id in winners if row_id in by_id]
 
 
 def append_unseen(target, candidates, seen):
@@ -310,7 +401,7 @@ def fill_shared_kanji(con, term, seen, remaining):
                        for _ in chars)
     patterns = [like_literal(char) for char in chars]
     rows = con.execute(
-        f"""SELECT id, kanji, reading, glosses, reading_rules FROM words WHERE {where}
+        f"""SELECT {WORD_COLUMNS} FROM words WHERE {where}
             ORDER BY ({score}) DESC,
                      length(COALESCE(kanji, '')) + length(COALESCE(reading, '')), id
             LIMIT ?""",
@@ -341,7 +432,7 @@ def lookup(con, query, entry_id=None):
     english_main = False
     if entry_id is not None:
         main_row = con.execute(
-            "SELECT id, kanji, reading, glosses, reading_rules FROM words WHERE id = ?", (entry_id,)
+            f"SELECT {WORD_COLUMNS} FROM words WHERE id = ?", (entry_id,)
         ).fetchone()
         if main_row is None:
             result["kanji"] = resolver.in_text(query)
@@ -407,6 +498,7 @@ def lookup(con, query, entry_id=None):
         display_query = (query if original_rank is not None and original_rank[0] < 2
                          else (focus if main_row else query))
         result["related"].append(word_object(row, display_query, resolver))
+    attach_meta(con, ([result["main"]] if result["main"] else []) + result["related"])
     return result
 
 
@@ -436,7 +528,18 @@ def main():
         con.row_factory = sqlite3.Row
         try:
             columns = {row["name"] for row in con.execute("PRAGMA table_info(words)")}
-            if "reading_rules" not in columns:
+            if not {"source", "tags", "extra"}.issubset(columns):
+                print("DB_OUTDATED", file=sys.stderr)
+                return 2
+            has_meta = con.execute(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('term_meta', 'meta')"
+            ).fetchone()[0] == 2
+            version = None
+            if has_meta:
+                row = con.execute(
+                    "SELECT value FROM meta WHERE key='schema_version'").fetchone()
+                version = row[0] if row else None
+            if not has_meta or version != "2":
                 print("DB_OUTDATED", file=sys.stderr)
                 return 2
             if args.check_db:

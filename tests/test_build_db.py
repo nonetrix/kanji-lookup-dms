@@ -771,6 +771,25 @@ class MainAtomicRebuildTests(unittest.TestCase):
                                side_effect=AssertionError("unexpected rebuild")):
             build_db.main()
 
+    def test_progress_lines_appear_during_build(self):
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            build_db.main()
+        text = out.getvalue()
+        self.assertIn("compiling into the database", text)
+        self.assertIn("building Jitendex", text)
+        self.assertIn("building KANJIDIC", text)
+        self.assertIn("jitendex: term_bank_1.json: 3 entries", text)
+        self.assertIn("jitendex redirects: term_bank_1.json: 1 redirects", text)
+        self.assertIn("kanjidic: kanji_bank_1.json: 1 entries", text)
+        self.assertIn("jpdb: term_meta_bank_1.json: 3 entries", text)
+        self.assertIn("kanjium: jukugo: 1 entries", text)
+        self.assertIn("merging entries into words", text)
+        self.assertIn("resolving redirects", text)
+        self.assertRegex(text, r"wrote .* in \d+s")
+
     def test_corrupt_zip_aborts_without_losing_previous_db(self):
         build_db.main()
         self.assertEqual(len(self.words()), 3)

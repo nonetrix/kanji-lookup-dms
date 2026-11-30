@@ -47,6 +47,7 @@ if [[ -f $DATA_DIR/jmdict.db ]]; then
                 case "${pick:-N}" in
                     [Yy]*) bash "$PLUGIN_DIR/scripts/pick-dictionaries.sh" --pick-only ;;
                 esac
+                say "Compiling the dictionaries takes a couple of minutes; progress lines follow below."
                 python3 "$PLUGIN_DIR/scripts/build-db.py" \
                     || say "Rebuild failed; retry with: python3 $PLUGIN_DIR/scripts/build-db.py" ;;
             *) say "Update later with: python3 $PLUGIN_DIR/scripts/build-db.py" ;;
@@ -59,6 +60,7 @@ else
     case "${reply:-Y}" in
         [Yy]*|"")
             command -v python3 >/dev/null || die "python3 is required by scripts/build-db.py"
+            say "Compiling the dictionaries takes a couple of minutes; progress lines follow below."
             python3 "$PLUGIN_DIR/scripts/build-db.py" \
                 || die "dictionary build failed; retry with: python3 $PLUGIN_DIR/scripts/build-db.py"
             say "Dictionaries: built $DATA_DIR/jmdict.db" ;;

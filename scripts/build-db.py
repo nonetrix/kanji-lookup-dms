@@ -504,6 +504,14 @@ def parse_redirect(glossary):
     return None
 
 
+def progress(message):
+    """One build-progress line, flushed immediately so a terminal (or a
+    piped log) shows it as the build reaches it, not at the end.
+    Compiling ~130 MB of dictionaries takes minutes; without these
+    lines the build looks frozen after the downloads finish."""
+    print(message, flush=True)
+
+
 def redirect_bank_rows(zip_path, source):
     """Yield (variant, target, reading) for redirect entries in a term
     dictionary. The reading is the variant's own where it has one (a
@@ -511,12 +519,15 @@ def redirect_bank_rows(zip_path, source):
     otherwise the redirect link's primary_reading, which is the
     target's reading and matches the variant's for spelling variants."""
     for member in bank_members(zip_path, "term_bank_"):
+        count = 0
         for entry in iter_json_array(zip_path, member):
             expr, reading, _def_tags, _rules, _score, glossary, _seq, _term_tags = entry
             redirect = parse_redirect(glossary)
             if redirect:
                 target, target_reading = redirect
                 yield (expr, target, reading or target_reading)
+                count += 1
+        progress(f"kanji-lookup: {source} redirects: {member}: {count:,} redirects")
 
 
 def term_bank_rows(zip_path, source, notes_by_tag):
@@ -526,6 +537,7 @@ def term_bank_rows(zip_path, source, notes_by_tag):
     with no reading store the reading as their single kana gloss; the
     gloss then becomes the name-type note instead."""
     for member in bank_members(zip_path, "term_bank_"):
+        count = 0
         for entry in iter_json_array(zip_path, member):
             expr, reading, def_tags, _rules, _score, glossary, seq, term_tags = entry
             if "forms" in (def_tags or "").replace("\xa0", " ").split():
@@ -554,12 +566,15 @@ def term_bank_rows(zip_path, source, notes_by_tag):
             extra = {"examples": flat["examples"], "notes": flat["notes"]}
             yield (int(seq), expr, reading, glosses, " ".join(unique_tags),
                    json.dumps(extra, ensure_ascii=False), source)
+            count += 1
+        progress(f"kanji-lookup: {source}: {member}: {count:,} entries")
 
 
 def kanji_bank_rows(zip_path):
     """Yield kanji rows (char, meanings, on, kun, strokes, grade, freq).
     KANJIDIC kun readings keep their "." okurigana mark, as before."""
     for member in bank_members(zip_path, "kanji_bank_"):
+        count = 0
         for entry in iter_json_array(zip_path, member):
             char, onyomi, kunyomi, _tags, meanings, stats = entry
             stats = stats or {}
@@ -573,6 +588,8 @@ def kanji_bank_rows(zip_path):
             yield (char, ";".join(meanings), ";".join(onyomi.split()),
                    ";".join(kunyomi.split()), as_int("strokes"),
                    as_int("grade"), as_int("freq"))
+            count += 1
+        progress(f"kanji-lookup: kanjidic: {member}: {count:,} entries")
 
 
 def meta_bank_rows(zip_path, source):
@@ -581,6 +598,7 @@ def meta_bank_rows(zip_path, source):
     "N5"); frequencies keep the rank and its display string."""
     kind = META_KIND[source]
     for member in bank_members(zip_path, "term_meta_bank_"):
+        count = 0
         for entry in iter_json_array(zip_path, member):
             term, mode, data = entry
             if mode != "freq" or not isinstance(data, dict):
@@ -598,6 +616,7 @@ def meta_bank_rows(zip_path, source):
                 if level < 1 or level > 5:
                     continue
                 yield (term, reading, json.dumps({"level": level}))
+                count += 1
             else:
                 if isinstance(freq, dict):
                     rank = freq.get("value")
@@ -607,6 +626,8 @@ def meta_bank_rows(zip_path, source):
                 if not isinstance(rank, int):
                     continue
                 yield (term, reading, json.dumps({"rank": rank, "display": display}))
+                count += 1
+        progress(f"kanji-lookup: {source}: {member}: {count:,} entries")
 
 
 def kanjium_pitch_rows(sqlite_path):
@@ -618,12 +639,13 @@ def kanjium_pitch_rows(sqlite_path):
     con = sqlite3.connect(uri, uri=True)
     try:
         queries = [
-            ("SELECT COALESCE(NULLIF(okurigana, ''), kanji), reading, acc_pos FROM edict",),
-            ("SELECT jukugo, reading, acc_pos FROM jukugo",),
-            ("SELECT jukugo, reading, acc_pos FROM yojijukugo",),
-            ("SELECT compverb, reading, acc_pos FROM compverbs",),
+            ("edict", "SELECT COALESCE(NULLIF(okurigana, ''), kanji), reading, acc_pos FROM edict"),
+            ("jukugo", "SELECT jukugo, reading, acc_pos FROM jukugo"),
+            ("yojijukugo", "SELECT jukugo, reading, acc_pos FROM yojijukugo"),
+            ("compverbs", "SELECT compverb, reading, acc_pos FROM compverbs"),
         ]
-        for (query,) in queries:
+        for name, query in queries:
+            count = 0
             for term, reading, acc_pos in con.execute(query):
                 if not term or not reading or not acc_pos:
                     continue
@@ -632,6 +654,8 @@ def kanjium_pitch_rows(sqlite_path):
                 except ValueError:
                     continue
                 yield (term, reading, position)
+                count += 1
+            progress(f"kanji-lookup: kanjium: {name}: {count:,} entries")
     finally:
         con.close()
 
@@ -776,6 +800,8 @@ def main():
     # Build into a temp path and swap in on success only: the parsers
     # stream rows lazily, so a parse error would otherwise surface
     # mid-insert, after the working DB was gone.
+    started = time.monotonic()
+    progress("kanji-lookup: compiling into the database — this takes a couple of minutes")
     tmp = DB + ".tmp"
     if os.path.exists(tmp):
         os.remove(tmp)
@@ -812,6 +838,7 @@ def main():
         jitendex_seqs = set()
         counts = {}
         for s in sources:
+            progress(f"kanji-lookup: building {s['title']}…")
             path = paths[s["id"]]
             kind = s["kind"]
             if kind == "kanji":
@@ -876,6 +903,7 @@ def main():
                     inserted += con.total_changes - before
                 counts[s["id"]] = inserted
         # Merge staged term entries by (source group, sequence) into words.
+        progress("kanji-lookup: merging entries into words…")
         group = None
         rows = []
         words = 0
@@ -907,6 +935,7 @@ def main():
         # carrying its target's definitions (reading from the redirect
         # link where given, else the target's), so variant spellings stay
         # searchable the way Yomitan follows them to the canonical entry.
+        progress("kanji-lookup: resolving redirects…")
         con.execute("CREATE INDEX idx_spellings ON spellings(spelling)")
         resolved = 0
         for variant, target, reading in con.execute(
@@ -955,7 +984,7 @@ def main():
     print(f"redirects resolved: {resolved} rows")
     print(f"kanji: {kc} rows")
     print(f"term_meta: {mc} rows")
-    print(f"kanji-lookup: wrote {DB}")
+    print(f"kanji-lookup: wrote {DB} in {time.monotonic() - started:.0f}s")
 
 
 if __name__ == "__main__":

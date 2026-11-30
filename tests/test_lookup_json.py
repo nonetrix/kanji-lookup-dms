@@ -44,18 +44,29 @@ WORDS = [
     (28, "どうも", "どうも", "thank you, thanks | much (thanks), very (sorry), quite (regret) | quite, really, mostly | somehow | in spite of oneself, try as one might, no matter how hard one may try (to, not to) | greetings, hello, goodbye"),
     (29, "火", "ひ", "fire, flame, blaze"),
     (34, "ファイア", "ファイア", "fire"),
+    (35, "東京", "とうきょう", ""),
+    (36, "", "の", ""),
 ]
 KANJI = [
-    ("読", "read;reading", "ドク", "よ.む", 14, None),
-    ("一", "one", "イチ", "ひと", 1, 1),
-    ("桜", "cherry blossom", "オウ", "さくら", 10, 1),
-    ("日", "day", "ニチ", "ひ", 4, 1),
-    ("本", "book", "ホン", "もと", 5, 1),
-    ("語", "language", "ゴ", "かた.る", 14, 2),
-    ("漢", "Chinese", "カン", "", 13, 3),
-    ("字", "character", "ジ", "あざ", 6, 1),
-    ("学", "study", "ガク", "まな.ぶ", 8, 1),
-    ("𠀀", "first CJK extension B", "", "", 1, None),
+    ("読", "read;reading", "ドク", "よ.む", 14, None, None),
+    ("一", "one", "イチ", "ひと", 1, 1, None),
+    ("桜", "cherry blossom", "オウ", "さくら", 10, 1, None),
+    ("日", "day", "ニチ", "ひ", 4, 1, 42),
+    ("本", "book", "ホン", "もと", 5, 1, None),
+    ("語", "language", "ゴ", "かた.る", 14, 2, None),
+    ("漢", "Chinese", "カン", "", 13, 3, None),
+    ("字", "character", "ジ", "あざ", 6, 1, None),
+    ("学", "study", "ガク", "まな.ぶ", 8, 1, None),
+    ("𠀀", "first CJK extension B", "", "", 1, None, None),
+]
+TERM_META = [
+    ("日本語", "にほんご", "jpdb", "freq", '{"rank": 4705, "display": "4705"}'),
+    ("日本語", "にほんご", "bccwj", "freq", '{"rank": 160807, "display": "160807"}'),
+    ("日本語", "にほんご", "jlpt", "jlpt", '{"level": 3}'),
+    ("日本語", "にほんご", "kanjium", "pitch", '{"position": 0}'),
+    ("火", "ひ", "kanjium", "pitch", '{"position": 1}'),
+    ("今日は", "こんにちは", "kanjium", "pitch", '{"position": 0}'),
+    ("の", "", "jpdb", "freq", '{"rank": 1, "display": "1㋕"}'),
 ]
 
 
@@ -67,12 +78,27 @@ class JsonLookupTests(unittest.TestCase):
         con = sqlite3.connect(self.db)
         con.executescript(
             'CREATE TABLE words(id INTEGER PRIMARY KEY, kanji TEXT, reading TEXT, glosses TEXT,'
-            " reading_rules TEXT NOT NULL DEFAULT '{}');"
+            " reading_rules TEXT NOT NULL DEFAULT '{}',"
+            " source TEXT NOT NULL DEFAULT '', seq INTEGER,"
+            " tags TEXT NOT NULL DEFAULT '', extra TEXT NOT NULL DEFAULT '{}');"
             'CREATE TABLE kanji(char TEXT PRIMARY KEY, meanings TEXT, "on" TEXT, kun TEXT,'
-            ' strokes INTEGER, grade INTEGER);'
+            ' strokes INTEGER, grade INTEGER, freq INTEGER);'
+            "CREATE TABLE term_meta(term TEXT NOT NULL, reading TEXT NOT NULL DEFAULT '',"
+            " source TEXT NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL,"
+            " PRIMARY KEY(term, reading, source, kind));"
+            "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);"
         )
         con.executemany("INSERT INTO words(id, kanji, reading, glosses) VALUES (?,?,?,?)", WORDS)
-        con.executemany("INSERT INTO kanji VALUES (?,?,?,?,?,?)", KANJI)
+        con.executemany("INSERT INTO kanji VALUES (?,?,?,?,?,?,?)", KANJI)
+        con.executemany("INSERT INTO term_meta VALUES (?,?,?,?,?)", TERM_META)
+        con.execute("INSERT INTO meta VALUES ('schema_version', '2')")
+        con.execute("UPDATE words SET source='jitendex', tags='n', extra=? WHERE id=5",
+                    (json.dumps({"examples": [{"ja": "日本語を勉強する", "en": "to study Japanese"}],
+                                "notes": ["formal"]}),))
+        con.execute("UPDATE words SET source='jitendex', tags='int uk' WHERE id=25")
+        con.execute("UPDATE words SET source='jitendex', tags='n' WHERE id=29")
+        con.execute("UPDATE words SET source='jmdict', tags='n' WHERE id=34")
+        con.execute("UPDATE words SET source='jmnedict', tags='place' WHERE id=35")
         con.commit()
         con.close()
 
@@ -153,7 +179,7 @@ class JsonLookupTests(unittest.TestCase):
              {"ついてる": ["付いてる"], "ついている": ["付いている"], "ツイてる": []}),
         ]
         with sqlite3.connect(self.db) as con:
-            con.executemany("INSERT INTO words VALUES (?,?,?,?,?)",
+            con.executemany("INSERT INTO words(id, kanji, reading, glosses, reading_rules) VALUES (?,?,?,?,?)",
                             [(*row[:4], json.dumps(row[4])) for row in rows])
         for query, term, reading in [
             ("川口", "川口", "かわぐち"),
@@ -284,6 +310,68 @@ class JsonLookupTests(unittest.TestCase):
     def test_japanese_query_still_wins_over_english(self):
         data = self.result("こんにちは")
         self.assertEqual((data["matchKind"], data["main"]["id"]), ("reading", "25"))
+
+    def test_word_meta_pitch_freq_jlpt_examples_notes(self):
+        data = self.result("日本語")
+        main = data["main"]
+        self.assertEqual(main["source"], "jitendex")
+        self.assertEqual(main["tags"], "n")
+        self.assertEqual(main["examples"],
+                         [{"ja": "日本語を勉強する", "en": "to study Japanese"}])
+        self.assertEqual(main["notes"], ["formal"])
+        self.assertEqual(main["pitch"], 0)
+        self.assertEqual(main["freq"], {
+            "jpdb": {"rank": 4705, "display": "4705"},
+            "bccwj": {"rank": 160807, "display": "160807"},
+        })
+        self.assertEqual(main["jlpt"], 3)
+        self.assertEqual(data["kanji"][0]["freq"], 42)
+
+    def test_pitch_on_main_and_absent_meta_is_empty(self):
+        data = self.result("fire")
+        self.assertEqual(data["main"]["pitch"], 1)
+        self.assertEqual(data["main"]["freq"], {})
+        self.assertIsNone(data["main"]["jlpt"])
+        loan = data["related"][0]
+        self.assertEqual(loan["id"], "34")
+        self.assertEqual(loan["source"], "jmdict")
+        self.assertIsNone(loan["pitch"])
+        self.assertEqual(loan["freq"], {})
+
+    def test_frequency_row_without_reading_matches_the_word(self):
+        data = self.result("の")
+        self.assertEqual(data["main"]["term"], "の")
+        self.assertEqual(data["main"]["freq"], {"jpdb": {"rank": 1, "display": "1㋕"}})
+
+    def test_jmnedict_name_is_searchable(self):
+        data = self.result("東京")
+        self.assertEqual((data["matchKind"], data["main"]["id"]), ("exact", "35"))
+        self.assertEqual((data["main"]["term"], data["main"]["reading"]),
+                         ("東京", "とうきょう"))
+        self.assertEqual(data["main"]["glosses"], "")
+        self.assertEqual(data["main"]["source"], "jmnedict")
+        self.assertEqual(data["main"]["tags"], "place")
+
+    def test_check_db_rejects_v2_schema_without_meta_tables(self):
+        no_meta = self.db.parent / "no-meta.db"
+        with sqlite3.connect(no_meta) as con:
+            con.execute("CREATE TABLE words(id INTEGER PRIMARY KEY, kanji TEXT, reading TEXT, glosses TEXT,"
+                        " reading_rules TEXT NOT NULL DEFAULT '{}', source TEXT NOT NULL DEFAULT '',"
+                        " seq INTEGER, tags TEXT NOT NULL DEFAULT '', extra TEXT NOT NULL DEFAULT '{}')")
+            con.execute('CREATE TABLE kanji(char TEXT PRIMARY KEY, meanings TEXT, "on" TEXT, kun TEXT,'
+                        " strokes INTEGER, grade INTEGER, freq INTEGER)")
+        proc = self.run_lookup("--check-db", db=no_meta)
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr),
+                         (2, "", "DB_OUTDATED\n"))
+        # A v2 schema with the wrong version is outdated too.
+        with sqlite3.connect(no_meta) as con:
+            con.execute("CREATE TABLE term_meta(term TEXT, reading TEXT, source TEXT, kind TEXT, value TEXT,"
+                        " PRIMARY KEY(term, reading, source, kind))")
+            con.execute("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            con.execute("INSERT INTO meta VALUES ('schema_version', '1')")
+        proc = self.run_lookup("--check-db", db=no_meta)
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr),
+                         (2, "", "DB_OUTDATED\n"))
 
     def test_embedded_sentence_fallback_uses_longest_words_first(self):
         data = self.result("日本語を勉強しています")
