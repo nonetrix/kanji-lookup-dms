@@ -46,6 +46,8 @@ WORDS = [
     (34, "ファイア", "ファイア", "fire"),
     (35, "東京", "とうきょう", ""),
     (36, "", "の", ""),
+    (37, "何者", "なにもの", "who, what kind of person"),
+    (38, "誰", "だれ", "who"),
 ]
 KANJI = [
     ("読", "read;reading", "ドク", "よ.む", 14, None, None),
@@ -67,6 +69,11 @@ TERM_META = [
     ("火", "ひ", "kanjium", "pitch", '{"position": 1}'),
     ("今日は", "こんにちは", "kanjium", "pitch", '{"position": 0}'),
     ("の", "", "jpdb", "freq", '{"rank": 1, "display": "1㋕"}'),
+    ("誰", "だれ", "jpdb", "freq", '{"rank": 199, "display": "199"}'),
+    ("誰", "だれ", "bccwj", "freq", '{"rank": 161, "display": "161"}'),
+    ("誰", "だれ", "jlpt", "jlpt", '{"level": 5}'),
+    ("何者", "なにもの", "jpdb", "freq", '{"rank": 1675, "display": "1675"}'),
+    ("何者", "なにもの", "bccwj", "freq", '{"rank": 4706, "display": "4706"}'),
 ]
 
 
@@ -303,6 +310,18 @@ class JsonLookupTests(unittest.TestCase):
         self.assertEqual(data["main"]["id"], "29")
         self.assertEqual(data["main"]["term"], "火")
         self.assertEqual([w["id"] for w in data["related"]], ["34"])
+
+    def test_english_common_word_beats_rare_word(self):
+        # "who" is an exact first-sense gloss for both, and 何者's sense
+        # is fuller ("who, what kind of person") — but 誰 is far more
+        # common (JPDB #199 vs #1675) and N5, so frequency breaks the
+        # tie before fullness. 何者's lower id must not win: import
+        # order is the last resort.
+        data = self.result("who")
+        self.assertEqual((data["main"]["id"], data["main"]["term"]), ("38", "誰"))
+        self.assertEqual(data["main"]["freq"]["jpdb"]["rank"], 199)
+        self.assertEqual(data["main"]["jlpt"], 5)
+        self.assertIn("37", [w["id"] for w in data["related"]])
 
     def test_english_first_sense_from_the_other_direction(self):
         self.assertEqual(self.result("thank you")["main"]["id"], "28")

@@ -276,7 +276,27 @@ def gloss_entries(glosses):
     return entries
 
 
-def english_rank(row, query):
+NO_FREQ_RANK = 10 ** 9
+
+
+def best_freq_rank(meta):
+    """Lowest frequency rank across sources, or NO_FREQ_RANK when the
+    word has no frequency data (so it sorts after any ranked word)."""
+    if not meta:
+        return NO_FREQ_RANK
+    ranks = [entry["rank"] for entry in (meta.get("freq") or {}).values()
+             if isinstance(entry, dict) and isinstance(entry.get("rank"), int)]
+    return min(ranks) if ranks else NO_FREQ_RANK
+
+
+def jlpt_key(meta):
+    """Sort key for the word's JLPT level: N5 (level 5) is the most basic
+    word, so it sorts first; a missing level sorts after every level."""
+    level = meta.get("jlpt") if meta else None
+    return -level if isinstance(level, int) else 0
+
+
+def english_rank(row, query, meta=None):
     """Rank a row by its best English gloss match: an exact whole gloss,
     then a gloss starting with the query as a whole word, then a gloss
     containing it as a whole word. Returns None when no gloss matches,
@@ -284,8 +304,11 @@ def english_rank(row, query):
     counts — "hell" must not match "hello", "cat" must not match
     "catch".
     Ties break by where the match sits: an earlier sense beats a later
-    one ("hello" is 今日は's first gloss but どうも's sixth), then by a
-    fuller matching sense — a native word usually lists several English
+    one ("hello" is 今日は's first gloss but どうも's sixth), then by how
+    common the word is — best frequency rank, then JLPT level (N5 first).
+    A common word beats a rare one with an equally good gloss match
+    ("who" is 誰, JPDB #199, not 何者, JPDB #1675). Only then by a fuller
+    matching sense — a native word usually lists several English
     equivalents (火 "fire, flame, blaze") where a katakana loanword
     lists just the one borrowed meaning (ファイア "fire"). Then shorter
     gloss, then entry id."""
@@ -306,7 +329,8 @@ def english_rank(row, query):
             kind = 2
         else:
             continue
-        rank = (kind, sense_index, gloss_index, -per_sense[sense_index],
+        rank = (kind, sense_index, gloss_index, best_freq_rank(meta),
+                jlpt_key(meta), -per_sense[sense_index],
                 len(text), row["id"])
         if best is None or rank < best:
             best = rank
@@ -327,7 +351,20 @@ def find_english(con, query):
            LIMIT ?""",
         (pattern, ENGLISH_CANDIDATE_LIMIT),
     ).fetchall()
-    ranked = [(english_rank(row, query), row) for row in rows]
+    # Frequency and JLPT break ties between equally good gloss matches,
+    # so a common word beats a rare one. The meta key is the headword +
+    # first reading — the same pair word_object resolves to for an
+    # English query — with empty-reading frequency rows as fallback.
+    metas = []
+    for row in rows:
+        spellings = alternatives(row["kanji"])
+        readings = alternatives(row["reading"])
+        metas.append({"term": spellings[0] if spellings else "",
+                      "reading": readings[0] if readings else "",
+                      "pitch": None, "freq": {}, "jlpt": None})
+    attach_meta(con, metas)
+    ranked = [(english_rank(row, query, meta), row)
+              for row, meta in zip(rows, metas)]
     ranked = [(rank, row) for rank, row in ranked if rank is not None]
     ranked.sort(key=lambda pair: pair[0])
     return [row for _, row in ranked[:RESULT_LIMIT]]

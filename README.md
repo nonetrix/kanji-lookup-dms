@@ -137,9 +137,10 @@ English glosses — `hello` finds 今日は (こんにちは), `good morning` fi
 おはよう, `fire` finds 火. Matches are whole glosses (or whole words
 inside one), so `hell` won't match `hello`. Ranking is by how central the
 match is to the entry: a first-sense match beats a sixth-sense one
-(`hello` is 今日は's first gloss but どうも's sixth), and a fuller
-matching sense beats a one-gloss loanword (火 "fire, flame, blaze" beats
-ファイア "fire"). The other English matches list first in related words,
+(`hello` is 今日は's first gloss but どうも's sixth), then a more common
+word beats a rarer one with an equally good match (`who` is 誰, JPDB
+#199, not 何者, JPDB #1675), and a fuller matching sense beats a
+one-gloss loanword (火 "fire, flame, blaze" beats ファイア "fire"). The other English matches list first in related words,
 before the compounds of the main word. Japanese matches always rank
 first; English is only searched when the query has no Japanese characters
 and nothing Japanese matched. No stemming yet, so `cats` won't find
@@ -308,8 +309,10 @@ What changed vs the Omarchy original, and what is still uncertain:
   (`find_english`, match kind `"english"`): whole-gloss matches first,
   then whole-word matches, case-insensitive, capped like every other
   search. Ranking is by how central the match is: earlier sense first,
-  then a fuller matching sense (火 "fire, flame, blaze" over ファイア
-  "fire"), then shorter gloss, then entry id. The candidate limit is
+  then best frequency rank and JLPT level — a common word beats a rare
+  one with an equally good match (`who` is 誰, JPDB #199, not 何者, JPDB
+  #1675) — then a fuller matching sense (火 "fire, flame, blaze" over
+  ファイア "fire"), then shorter gloss, then entry id. The candidate limit is
   5000, not 500 — a common English word matches hundreds of glosses
   ("fire" matches 816), and cutting the scan at 500 could drop the best
   entry before it is ranked. When the main hit came from English, the
