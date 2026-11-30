@@ -103,14 +103,18 @@ QtObject {
                 root.startLookup(root.currentQuery)
                 return
             }
-            root.resultsChanged()
+            root.notifyResultsChanged()
         }
     }
 
     // Tell the launcher the results changed. DLauncherV2 refreshes on
     // PluginService.requestLauncherUpdate; the itemsChanged signal is
     // kept for the older launcher path.
-    function resultsChanged() {
+    // Named notifyResultsChanged, not resultsChanged: QML auto-generates
+    // a resultsChanged signal for the `results` property above, and a
+    // function with that name is a compile error that disables the
+    // whole plugin.
+    function notifyResultsChanged() {
         root.itemsChanged()
         if (root.pluginService && typeof root.pluginService.requestLauncherUpdate === "function")
             root.pluginService.requestLauncherUpdate(root.pluginId)
