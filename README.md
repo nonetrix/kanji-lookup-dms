@@ -2,7 +2,9 @@
 
 Select Japanese text, copy it, or capture it off the screen with OCR, and the
 reading and meaning come up immediately. An offline dictionary for the Dux
-(DankMaterialShell) bar, built from JMdict and KANJIDIC2.
+(DankMaterialShell) bar, built from the standard Yomitan dictionary set:
+Jitendex, JMdict, JMnedict, KANJIDIC, JPDB and BCCWJ frequency, JLPT word
+levels, and Kanjium pitch accent (see [First run](#first-run-and-the-dictionaries)).
 
 This is a port of the Omarchy plugin
 [Expri-commits/kanji-lookup](https://github.com/Expri-commits/kanji-lookup)
@@ -16,15 +18,19 @@ Japanese, and features like Anki integration are out of scope.
 
 The panel shows the kanji that make up the word as small cards, the focused
 word with its reading and full definition, and related entries underneath.
-Clicking a related entry focuses it and puts the previous word first in the
-list. Tab moves through cards and entries, Enter or Space opens one, Escape
-closes the panel. Kanji cards show meanings, on/kun readings, and estimated
-JLPT levels from community study lists (see resources/README.md).
+Every word shows one metadata line — JLPT level, pitch-accent position and
+best frequency rank, e.g. `N3 · Pitch 1 · JPDB #2214` — and a ▶ button
+streams its pronunciation (see below). Clicking a related entry focuses it
+and puts the previous word first in the list. Tab moves through cards and
+entries, Enter or Space opens one, Escape closes the panel. Kanji cards show
+meanings, on/kun readings, strokes, grade and JLPT level (kanji levels are
+estimated from community study lists, see resources/README.md; word levels
+come from the JLPT dictionary itself).
 
-> **Status: v0.1.0, untested on a live DMS install.** This port was written
-> from the DMS 2.2 plugin docs without a running shell to test against, so
-> expect rough edges. Please file issues / PRs with what you find — the
-> known-uncertain spots are listed in [Port notes](#port-notes).
+> **Status: v0.1.0.** The dictionary rebuild and the widget have been
+> tested on a live DMS install; the launcher tiles and pronunciation audio
+> below are new in this version — please file issues / PRs with what you
+> find. The known-uncertain spots are listed in [Port notes](#port-notes).
 
 ## Install
 
@@ -44,13 +50,39 @@ tools, and prints keybind snippets. It never edits your compositor config.
 
 Manual setup is required after installation: the dictionaries must be
 downloaded and built locally through the setup wizard. The repository does
-not ship the dictionary data. The build script downloads JMdict and
-KANJIDIC2 from the canonical jmdict-simplified releases, caches the zip
-files in `~/.local/share/kanji-lookup/src/`, and compiles them into one
-sqlite database (about 20 MB) at `~/.local/share/kanji-lookup/jmdict.db`.
-That download and build is why the first run takes a few minutes. Running
-the script again skips the downloads and finishes in under a second. After
-the build, lookups work fully offline and take about 30 ms.
+not ship the dictionary data. The build script downloads the Yomitan
+dictionary set (about 130 MB for the full set), caches the files in
+`~/.local/share/kanji-lookup/src/`, and compiles them into one sqlite
+database (about 411 MB) at `~/.local/share/kanji-lookup/jmdict.db`. That
+download and build is why the first run takes a few minutes — the build
+prints a progress line per file as it compiles, so it no longer looks
+frozen while it works. Running the script again skips the downloads and
+finishes in under a second. After the build, lookups work fully offline;
+the first lookup after a rebuild can take a few seconds while the
+database loads into memory, then they are fast.
+
+| Dictionary | What it adds |
+| --- | --- |
+| Jitendex (39 MB) | Improved JMdict: words, example sentences, notes |
+| JMdict, English (15 MB) | JMdict words Jitendex does not have |
+| JMnedict (11 MB) | Person, place and organisation names |
+| KANJIDIC (0.7 MB) | Kanji readings, meanings, grade, strokes |
+| JPDB frequency (6 MB) | Word frequency ranks (jpdb.io media corpus) |
+| BCCWJ frequency (19 MB) | Word frequency ranks (written Japanese corpus) |
+| JLPT word levels (0.1 MB) | JLPT N5–N1 levels for words (community lists) |
+| Kanjium pitch accent (38 MB) | Pitch-accent positions for common words |
+
+`setup.sh` asks which dictionaries to install (whiptail/dialog, or a
+numbered prompt) and remembers the choice in
+`~/.local/share/kanji-lookup/dictionaries.json`. Re-open the picker any
+time from the panel's **Dictionaries** button in the footer, or by hand:
+
+```sh
+bash ~/.config/dms/plugins/kanjiLookup/scripts/pick-dictionaries.sh
+```
+
+Without `--pick-only` it rebuilds the database from the new selection and
+reloads the plugin; with it, it only saves the choice for the next build.
 
 Until the dictionaries are built, the panel opens with a **Run setup**
 button; it opens the wizard in a terminal. You can also start it by hand:
@@ -113,14 +145,29 @@ first; English is only searched when the query has no Japanese characters
 and nothing Japanese matched. No stemming yet, so `cats` won't find
 `cat`.
 
+Pronunciation audio is streamed, never downloaded: the ▶ button on the
+main word (and on related rows) plays the word from JapanesePod101 —
+Yomitan's default audio source, the same endpoint Jisho.org uses — via
+`scripts/play-audio.sh`, which tries `mpv` and then `ffplay`. The buttons
+only appear when one of those players is installed; if a word has no
+recording, the button quietly disables itself and the panel says so in
+the status line — there is no error popup. No offline audio is bundled
+(the Yomitan dictionary format has no audio field).
+
 It is also a launcher search provider: open the DMS launcher and type
 `kanji hello` (the trigger is `kanji`, changeable in the plugin settings).
-Each match shows its reading and glosses; picking one opens the panel on
-that word. Right-click a result to copy the word instead. The launcher
-runs the same `lookup-json.py` in the background (one lookup at a time,
-newer queries replace older ones), so results appear a beat after typing.
-If the dictionary is not built yet, the launcher shows a single item that
-opens the panel, where the **Run setup** button builds it.
+Each match is a tile — the term as a big kanji glyph, reading and glosses
+underneath. Enter copies the term to the clipboard; right-click a tile for
+**Open in Kanji Lookup**, **Copy reading** and **Copy definition**;
+Shift+Enter pastes the term into the focused window. The launcher runs the
+same `lookup-json.py` in the background (one lookup at a time, newer queries
+replace older ones), so results appear a beat after typing; while it works
+you see a "Searching…" tile, and a failed lookup shows a "Dictionary lookup
+failed" tile instead of an empty list. If the dictionary is not built yet,
+the launcher shows a single item that opens the panel, where the **Run
+setup** button builds it. New files in an already-loaded plugin directory
+need a shell restart to be picked up: after updating the plugin, run
+`dms restart`.
 
 The CLI uses the same lookup as the panel:
 
@@ -241,15 +288,22 @@ What changed vs the Omarchy original, and what is still uncertain:
   manages) instead of replacing it with a direct link.
 - **Launcher search provider:** the plugin also registers a `launcher`
   surface (`KanjiLookupLauncher.qml`, trigger `kanji`, following the
-  bundled LauncherExample and the kaomojiPicker launcher in
-  hthienloc/dms-plugins). The shell can load a `launcher` component from
-  a composite plugin's `components` map, so no separate plugin is
-  needed. `getItems()` is synchronous while the lookup is not, so it
-  returns the last completed results and runs `lookup-json.py` (through
-  `bounded-run.py`, same as the widget) in the background, emitting
-  `itemsChanged()` when results land; picking an item runs
-  `scripts/open-word.sh`, which hands the word to the daemon
-  (`dms ipc call kanjiLookup lookup`) and opens the popout.
+  bundled LauncherExample and DankGifSearch in dux-plugins). The shell can
+  load a `launcher` component from a composite plugin's `components` map,
+  so no separate plugin is needed. Results are tiles (the manifest
+  requests `"viewMode": "tile"`, enforced): each word is a kanji glyph
+  tile with reading and glosses underneath, built by the shared
+  `scripts/result-format.js` formatter. `getItems()` is synchronous while
+  the lookup is not, so while a lookup runs it returns a "Searching…"
+  tile, and when results land it calls
+  `pluginService.requestLauncherUpdate()` — that is what DLauncherV2
+  listens to (the old code only emitted the `itemsChanged` signal, which
+  nothing in DLauncherV2 is wired to, so results appeared once and then
+  never again). Enter copies the term; the context menu (same shape as
+  DankGifSearch: `{ icon, text, closeLauncher, action: function }`)
+  offers Open in Kanji Lookup / Copy reading / Copy definition;
+  Shift+Enter pastes via `getPasteText` / `getPasteArgs`. A failed lookup
+  shows a "Dictionary lookup failed" tile instead of an empty list.
 - **English search:** `lookup-json.py` also searches the English glosses
   (`find_english`, match kind `"english"`): whole-gloss matches first,
   then whole-word matches, case-insensitive, capped like every other
@@ -264,6 +318,30 @@ What changed vs the Omarchy original, and what is still uncertain:
   characters and no Japanese match, so Japanese behaviour is unchanged,
   and it needs no dictionary rebuild — the glosses were already in the
   DB.
+- **Yomitan dictionary set:** the dictionaries are now the standard
+  Yomitan set (Jitendex, JMdict, JMnedict, KANJIDIC, JPDB/BCCWJ
+  frequency, JLPT word levels, Kanjium pitch), downloaded as Yomitan
+  zips and compiled by `scripts/build-db.py` into one sqlite DB — the
+  old jmdict-simplified build is gone. `scripts/pick-dictionaries.sh`
+  offers the picker (whiptail/dialog/numbered prompt, default all) and
+  remembers the choice in `~/.local/share/kanji-lookup/dictionaries.json`;
+  the panel's **Dictionaries** button re-opens it. The build prints a
+  progress line per file, so the minutes-long compile no longer looks
+  frozen. The schema version changed, so an old DB reports DB_OUTDATED
+  and the panel asks for a rebuild.
+- **Shared formatting:** `scripts/result-format.js` is the one source of
+  truth for how word metadata is shown — JLPT / pitch / frequency meta
+  lines, kanji meta lines, launcher tile comments and action payloads,
+  and the audio URL — used by the widget, the launcher and the tests
+  (`tests/test_result_format.py`), so the three surfaces cannot drift
+  apart. The main word card and related rows render the same meta line
+  as each other; the kanji strip renders its own through the same module.
+- **Streaming audio:** the speaker buttons play pronunciation audio
+  streamed from JapanesePod101 (Yomitan's default audio source, the same
+  endpoint Jisho.org uses) through `scripts/play-audio.sh` (`mpv`, else
+  `ffplay`). Nothing is downloaded and no offline audio is bundled — the
+  Yomitan format has no audio field. No Yomitan code is used anywhere in
+  this plugin; all code is written from scratch, dictionary data only.
 - **No exec bit required:** every script the shell launches is invoked
   through an explicit interpreter (`bash` for `.sh`, `python3` for
   `.py`), including the widget's **Run setup** button and all keybind
@@ -286,7 +364,10 @@ What changed vs the Omarchy original, and what is still uncertain:
 
 ## License
 
-Plugin code is MIT; see LICENSE. JMdict and KANJIDIC2 are © EDRDG under
-CC BY-SA 4.0; see LICENSE-EDRDG (https://www.edrdg.org/edrdg/licence.html).
-JLPT level estimates come from Jonathan Waller's study pages; see
-resources/README.md.
+Plugin code is MIT; see LICENSE. Dictionary data is CC BY-SA 4.0: JMdict,
+JMnedict and KANJIDIC are © EDRDG; see LICENSE-EDRDG
+(https://www.edrdg.org/edrdg/licence.html). Jitendex, the JPDB/BCCWJ
+frequency lists, the JLPT word lists and Kanjium pitch data are community
+data under the same share-alike terms — check each source's repository
+for its exact licence. JLPT kanji level estimates come from Jonathan
+Waller's study pages; see resources/README.md.

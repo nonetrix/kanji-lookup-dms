@@ -18,7 +18,7 @@ PluginSettings {
 
     StyledText {
         width: parent.width
-        text: "Offline Japanese dictionary (JMdict / KANJIDIC2). Run setup.sh once to download and build the dictionaries, then click the 辞 pill in the bar."
+        text: "Offline Japanese dictionary (Yomitan set: Jitendex, JMdict, JMnedict, KANJIDIC, frequency, JLPT, pitch). Run setup.sh once to download and build the dictionaries, then click the 辞 pill in the bar."
         font.pixelSize: Theme.fontSizeSmall
         color: Theme.surfaceVariantText
         wrapMode: Text.WordWrap
