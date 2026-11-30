@@ -6,7 +6,7 @@ import qs.Modules.Plugins
 import "scripts/selection-state.js" as SelectionState
 
 // Kanji Lookup daemon (Dux / DMS composite plugin). The long-lived
-// work lives here — the widget is per-bar and its popout is created
+// work lives here. The widget is per-bar and its popout is created
 // on demand:
 //   - the wl-paste --watch selection watchers, which timestamp primary
 //     and clipboard changes so smartTrigger() can tell a fresh
@@ -14,8 +14,8 @@ import "scripts/selection-state.js" as SelectionState
 //   - the Quickshell IPC handlers (e.g. `dms ipc call kanjiLookup
 //     smartTrigger "$PRIMARY" "$CLIPBOARD"`, see scripts/trigger.sh)
 //
-// The daemon cannot open the widget popout itself — DMS has no API
-// for a plugin to open its own popout — so the IPC functions only set
+// The daemon cannot open the widget popout itself. DMS has no API
+// for a plugin to open its own popout, so the IPC functions only set
 // shared state (PluginService global variables) and trigger.sh opens
 // the popout with `dms ipc call widget toggle kanjiLookup` after
 // calling the daemon.
@@ -91,7 +91,7 @@ PluginComponent {
     // One watcher per selection source. It emits framed state markers,
     // never raw selection bytes: wl-paste --watch replays the current
     // offer at startup, and the first marker establishes a cold
-    // baseline — later changes refresh only their own source, while
+    // baseline. Later changes refresh only their own source, while
     // clear and nil offers invalidate it. A watcher restarts itself
     // 5s after it exits.
     component SelectionWatch : Process {

@@ -13,9 +13,9 @@ import "scripts/result-format.js" as ResultFormat
 // Kanji Lookup bar widget for Dux / DankMaterialShell (DMS >= 2.0).
 //
 // Port of the Omarchy plugin io.github.expri-commits.kanji-lookup.
-// The dictionary engine is unchanged (scripts/lookup-json.py over the
-// sqlite DB built by scripts/build-db.py, scripts/ocr.sh for capture,
-// scripts/bounded-run.py for resource limits); only the shell
+// The dictionary engine is the reworked one: scripts/lookup-json.py
+// over the sqlite DB built by scripts/build-db.py, scripts/ocr.sh for
+// capture, scripts/bounded-run.py for resource limits. The shell
 // integration is DMS-native (PluginComponent / PopoutComponent /
 // Theme, shared DTextField / DFlickable / DButton controls).
 PluginComponent {
@@ -294,7 +294,7 @@ PluginComponent {
     }
 
     // Pronunciation audio via scripts/play-audio.sh: the clip is
-    // downloaded and checked before it plays — JapanesePod101
+    // downloaded and checked before it plays. JapanesePod101
     // (Yomitan's default audio source) serves a fixed "not
     // available" recording for words with no audio, which is skipped
     // in favour of a Wikimedia Commons recording when one exists.
@@ -587,7 +587,7 @@ PluginComponent {
                                 // 120, not 106: the text column can hold a
                                 // two-line meaning plus ON and KUN (~88px
                                 // below the card top), and the meta line is
-                                // anchored to the card bottom — at 106 the
+                                // anchored to the card bottom. At 106 the
                                 // KUN line and the meta line printed on top
                                 // of each other whenever the meanings wrapped.
                                 height: 120
@@ -743,7 +743,7 @@ PluginComponent {
                                 }
                             }
                             // The speaker button is anchored to the card's
-                            // right edge, vertically centred — it used to
+                            // right edge, vertically centred. It used to
                             // sit in the meta row, in the text flow, so it
                             // drifted left whenever the meta line was
                             // empty. Icon-only: a volume_up glyph, not
@@ -766,7 +766,7 @@ PluginComponent {
                             // handlers at all, so clicking the main word did
                             // nothing. Same behaviour as the related rows:
                             // put the word in the search field and look it
-                            // up — useful after an English search, where the
+                            // up. Useful after an English search, where the
                             // field still shows the English query.
                             HoverHandler { id: focusedHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler { enabled: !root.lookupBusy; onTapped: root.focusWord(root.mainWord) }
@@ -852,7 +852,7 @@ PluginComponent {
                                         }
                                         // Speaker button, anchored to the
                                         // row's right edge and vertically
-                                        // centred — never in the text flow,
+                                        // centred. Never in the text flow,
                                         // so it stays put even when the
                                         // meta line is empty.
                                         DButton {

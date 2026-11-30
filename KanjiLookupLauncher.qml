@@ -15,8 +15,8 @@ import "scripts/result-format.js" as ResultFormat
 //
 // getItems() is synchronous but a lookup is not, so while one runs it
 // returns a "Searching…" row, and when results land it asks the
-// launcher to refresh via pluginService.requestLauncherUpdate() —
-// that is what DLauncherV2 listens to. One lookup runs at a time; a
+// launcher to refresh via pluginService.requestLauncherUpdate().
+// That is what DLauncherV2 listens to. One lookup runs at a time; a
 // newer query waits, then takes its place. A failed lookup shows a
 // "Lookup failed" row instead of silently returning nothing.
 QtObject {
@@ -58,7 +58,7 @@ QtObject {
 
     // NOTE: QtObject has no default property, so a bare child Process {}
     // is a compile error ("Cannot assign to non-existent default
-    // property") — and DMS aborts loading the whole plugin when any
+    // property"). DMS aborts loading the whole plugin when any
     // surface fails to compile. The Process must be a named property.
     property Process lookupProc: Process {
         id: lookupProc
@@ -202,7 +202,7 @@ QtObject {
     }
 
     // Context menu actions use the DankGifSearch shape: { icon, text,
-    // closeLauncher, action: function } — the launcher only runs the
+    // closeLauncher, action: function }. The launcher only runs the
     // built-in action strings itself, so custom actions carry a function.
     function copyAction(text, value, toast) {
         return {
