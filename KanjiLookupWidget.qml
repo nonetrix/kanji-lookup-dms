@@ -623,8 +623,13 @@ PluginComponent {
                             width: parent.width
                             height: focusedContent.implicitHeight + 24
                             radius: Theme.cornerRadius
-                            color: Qt.rgba(Theme.surfaceText.r, Theme.surfaceText.g, Theme.surfaceText.b, 0.065)
+                            color: focusedHover.hovered || activeFocus
+                                ? Qt.rgba(Theme.surfaceText.r, Theme.surfaceText.g, Theme.surfaceText.b, 0.11)
+                                : Qt.rgba(Theme.surfaceText.r, Theme.surfaceText.g, Theme.surfaceText.b, 0.065)
+                            border.width: activeFocus ? 1 : 0
+                            border.color: Theme.primary
                             opacity: root.lookupBusy ? 0.65 : 1
+                            activeFocusOnTab: true
 
                             Column {
                                 id: focusedContent
@@ -661,6 +666,19 @@ PluginComponent {
                                     lineHeight: 1.15
                                 }
                             }
+                            // The kanji cards and related rows were clickable
+                            // (focusKanji / focusWord) but this card had no
+                            // handlers at all, so clicking the main word did
+                            // nothing. Same behaviour as the related rows:
+                            // put the word in the search field and look it
+                            // up — useful after an English search, where the
+                            // field still shows the English query.
+                            HoverHandler { id: focusedHover; cursorShape: Qt.PointingHandCursor }
+                            TapHandler { enabled: !root.lookupBusy; onTapped: root.focusWord(root.mainWord) }
+                            Keys.onReturnPressed: root.focusWord(root.mainWord)
+                            Keys.onEnterPressed: root.focusWord(root.mainWord)
+                            Keys.onSpacePressed: root.focusWord(root.mainWord)
+                            Keys.onEscapePressed: root.closePopout()
                         }
 
                         Column {
