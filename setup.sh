@@ -5,8 +5,11 @@
 # Safe to re-run: every step detects what is already done.
 #
 # What it does:
-#   - builds the offline dictionaries (JMdict + KANJIDIC2) into
-#     ~/.local/share/kanji-lookup/jmdict.db via scripts/build-db.py
+#   - offers the dictionary picker (scripts/pick-dictionaries.sh) and
+#     builds the chosen Yomitan dictionaries (Jitendex, JMdict,
+#     JMnedict, KANJIDIC, JPDB/BCCWJ frequency, JLPT levels, Kanjium
+#     pitch) into ~/.local/share/kanji-lookup/jmdict.db via
+#     scripts/build-db.py
 #   - checks for the OCR / capture tools (tesseract jpn, slurp, grim,
 #     wl-paste, wl-copy) and prints install commands when they are missing
 #   - installs / links this plugin into ~/.config/dms/plugins/kanjiLookup
@@ -28,20 +31,31 @@ say "Kanji Lookup setup (Dux / DMS)"
 say "==============================="
 
 # --- dictionaries ---------------------------------------------------------
+# The picker lists every dictionary (name, what it adds, size) and
+# remembers the choice in ~/.local/share/kanji-lookup/dictionaries.json
+# for rebuilds; re-open it any time from the panel's Dictionaries button
+# or with: bash scripts/pick-dictionaries.sh
 if [[ -f $DATA_DIR/jmdict.db ]]; then
     if KANJI_LOOKUP_DB="$DATA_DIR/jmdict.db" python3 "$PLUGIN_DIR/scripts/lookup-json.py" --check-db 2>/dev/null; then
         say "Dictionaries: already built ($DATA_DIR/jmdict.db)"
     else
-        say "Dictionaries: need updating to preserve spelling/reading restrictions."
-        read -rp "Rebuild from the latest JMdict/KANJIDIC2 release? [Y/n] " reply || true
+        say "Dictionaries: need updating to the Yomitan dictionary set."
+        read -rp "Rebuild from the latest dictionary releases? [Y/n] " reply || true
         case "${reply:-Y}" in
-            [Yy]*|"") python3 "$PLUGIN_DIR/scripts/build-db.py" \
-                || say "Rebuild failed; retry with: python3 $PLUGIN_DIR/scripts/build-db.py" ;;
+            [Yy]*|"")
+                read -rp "Change which dictionaries are installed? [y/N] " pick || true
+                case "${pick:-N}" in
+                    [Yy]*) bash "$PLUGIN_DIR/scripts/pick-dictionaries.sh" --pick-only ;;
+                esac
+                python3 "$PLUGIN_DIR/scripts/build-db.py" \
+                    || say "Rebuild failed; retry with: python3 $PLUGIN_DIR/scripts/build-db.py" ;;
             *) say "Update later with: python3 $PLUGIN_DIR/scripts/build-db.py" ;;
         esac
     fi
 else
-    read -rp "Download and build the offline dictionaries now? (~30 MB, a few minutes) [Y/n] " reply || true
+    say "Dictionaries are not built yet (about 130 MB to download for the full set)."
+    bash "$PLUGIN_DIR/scripts/pick-dictionaries.sh" --pick-only
+    read -rp "Download and build the chosen dictionaries now? (a few minutes) [Y/n] " reply || true
     case "${reply:-Y}" in
         [Yy]*|"")
             command -v python3 >/dev/null || die "python3 is required by scripts/build-db.py"
