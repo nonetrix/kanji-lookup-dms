@@ -30,6 +30,8 @@ Word levels come from the JLPT dictionary itself.
 > In use on a live DMS install. The widget, launcher and audio run there.
 > File an issue or a pull request if something breaks.
 
+![Kanji Lookup panel showing a hello lookup](https://github.com/user-attachments/assets/6efe7b29-4ca1-438b-8a07-58cdcac23dff)
+
 ## Install
 
 ```sh
