@@ -7,6 +7,7 @@ import qs.DCommon.Widgets
 import qs.Modules.Plugins
 import "./shared"
 import "scripts/word-navigation.js" as WordNavigation
+import "scripts/result-format.js" as ResultFormat
 
 // Kanji Lookup bar widget for Dux / DankMaterialShell (DMS >= 2.0).
 //
@@ -73,6 +74,7 @@ PluginComponent {
             root.consumePendingQuery()
             root.consumeCaptureRequest()
             dbProbe.running = true
+            audioProbe.running = true
         }
     }
 
@@ -121,6 +123,10 @@ PluginComponent {
     property var pendingRequest: null
     property var activeRequest: null
     property bool capturing: false
+    property bool audioAvailable: false
+    property string audioPlayingTerm: ""
+    property string audioFailedTerm: ""
+    property int audioSeq: 0
     readonly property bool lookupBusy: debounce.running || lookupProc.running || pendingRequest !== null
     readonly property string shortcutLabel: String(pluginData.shortcutHint || "")
 
@@ -274,6 +280,7 @@ PluginComponent {
         root.resultQuery = String(data.query || request.query)
         root.matchKind = String(data.matchKind || "none")
         root.mainWord = data.main || null
+        root.audioFailedTerm = ""
         root.kanjiEntries = data.kanji.slice(0, root.maxKanjiEntries)
         root.relatedWords = WordNavigation.relatedAfterFocus(request.previous, root.mainWord, data.related, 25)
         resultScrollRef.contentY = 0
@@ -295,6 +302,26 @@ PluginComponent {
         ocrProc.command = ["python3", root.scriptPath("bounded-run.py"), "ocr",
             "bash", root.scriptPath("ocr.sh")]
         ocrProc.running = true
+    }
+
+    // Pronunciation audio, streamed from JapanesePod101 (Yomitan's
+    // default audio source) via scripts/play-audio.sh. Nothing is
+    // downloaded. A failed playback shows a quiet status line and
+    // disables that word's button — never an error popup.
+    function playAudio(word) {
+        if (!word || !root.audioAvailable) return
+        var term = String(word.term || "").trim()
+        if (term === "" || root.audioFailedTerm === term) return
+        root.audioPlayingTerm = term
+        root.audioSeq++
+        var seq = root.audioSeq
+        audioProc.running = false
+        Qt.callLater(function () {
+            if (seq !== root.audioSeq) return
+            audioProc.command = ["bash", root.scriptPath("play-audio.sh"),
+                ResultFormat.audioUrl(term, word.reading || "")]
+            audioProc.running = true
+        })
     }
 
     function revealResult(item) {
@@ -352,7 +379,36 @@ PluginComponent {
 
     // Re-probe the dictionary whenever the popout opens, so a completed
     // setup clears the prompt on the next visit (see onInteractionActiveChanged).
-    Component.onCompleted: dbProbe.running = true
+    // The audio probe runs at the same time: the speaker buttons only
+    // show when a player (mpv, else ffplay) is installed.
+    Component.onCompleted: { dbProbe.running = true; audioProbe.running = true }
+
+    Process {
+        id: audioProc
+        stdout: StdioCollector { id: audioOut; waitForEnd: true }
+        stderr: StdioCollector { id: audioErr; waitForEnd: true }
+        onExited: function (exitCode) {
+            var term = root.audioPlayingTerm
+            root.audioPlayingTerm = ""
+            // ffplay exits 0 even when it cannot open its input, so a
+            // non-empty stderr is also a failure signal (both players
+            // are silent on success: mpv --really-quiet, ffplay
+            // -loglevel error).
+            var err = String(audioErr.text || "").trim()
+            if (term !== "" && (exitCode !== 0 || err !== "")) {
+                root.audioFailedTerm = term
+                root.statusText = "No audio for “" + term + "”"
+            }
+        }
+    }
+
+    Process {
+        id: audioProbe
+        command: ["bash", "-c", "command -v mpv >/dev/null || command -v ffplay >/dev/null"]
+        onExited: function (exitCode) {
+            root.audioAvailable = exitCode === 0
+        }
+    }
 
     Process {
         id: dbProbe
@@ -380,6 +436,14 @@ PluginComponent {
         // other read-only checkout where it has no +x bit, and a direct
         // execve would fail with EACCES there.
         command: ["xdg-terminal-exec", "-e", "bash", root.setupPath()]
+    }
+
+    Process {
+        id: pickLauncher
+        // Same terminal launch as setup: the picker needs a tty for its
+        // whiptail/dialog/numbered prompt. Without --pick-only it rebuilds
+        // the database from the new selection and reloads the plugin.
+        command: ["xdg-terminal-exec", "-e", "bash", root.scriptPath("pick-dictionaries.sh")]
     }
 
     // ---- popout ----
@@ -599,9 +663,7 @@ PluginComponent {
                                             }
                                             Text {
                                                 anchors { left: parent.left; leftMargin: 12; right: parent.right; rightMargin: 12; bottom: parent.bottom; bottomMargin: 12 }
-                                                text: [modelData.strokes != null ? modelData.strokes + " strokes" : "",
-                                                    modelData.grade != null ? "Grade " + modelData.grade : "",
-                                                    modelData.jlpt != null ? "N" + modelData.jlpt : ""].filter(Boolean).join("  ·  ")
+                                                text: ResultFormat.kanjiMetaLine(modelData)
                                                 elide: Text.ElideRight
                                                 color: Theme.surfaceVariantText
                                                 font.pixelSize: Theme.fontSizeSmall
@@ -664,6 +726,35 @@ PluginComponent {
                                     color: Theme.surfaceText
                                     font.pixelSize: Theme.fontSizeMedium
                                     lineHeight: 1.15
+                                }
+                                // Word metadata (JLPT level, pitch accent,
+                                // frequency) on one line, from the same
+                                // shared formatter as the related rows and
+                                // the launcher — plus the streaming audio
+                                // button, shown only when a player exists.
+                                Row {
+                                    width: parent.width
+                                    spacing: Theme.spacingS
+                                    Text {
+                                        width: Math.max(0, parent.width - mainAudioButton.width - parent.spacing)
+                                        visible: text !== ""
+                                        text: root.mainWord ? ResultFormat.wordMetaLine(root.mainWord) : ""
+                                        elide: Text.ElideRight
+                                        color: Theme.surfaceVariantText
+                                        font.pixelSize: Theme.fontSizeSmall
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                    DButton {
+                                        id: mainAudioButton
+                                        width: 40
+                                        buttonHeight: 30
+                                        text: "▶"
+                                        visible: root.audioAvailable
+                                        enabled: root.mainWord !== null && root.audioFailedTerm !== root.mainWord.term
+                                        backgroundColor: Theme.surfaceContainerHigh
+                                        textColor: Theme.surfaceText
+                                        onClicked: root.playAudio(root.mainWord)
+                                    }
                                 }
                             }
                             // The kanji cards and related rows were clickable
@@ -743,6 +834,30 @@ PluginComponent {
                                                 color: Theme.surfaceVariantText
                                                 font.pixelSize: Theme.fontSizeSmall
                                             }
+                                            Row {
+                                                width: parent.width
+                                                spacing: Theme.spacingS
+                                                Text {
+                                                    width: Math.max(0, parent.width - relatedAudioButton.width - parent.spacing)
+                                                    visible: text !== ""
+                                                    text: ResultFormat.wordMetaLine(modelData)
+                                                    elide: Text.ElideRight
+                                                    color: Theme.surfaceVariantText
+                                                    font.pixelSize: Theme.fontSizeSmall
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                }
+                                                DButton {
+                                                    id: relatedAudioButton
+                                                    width: 40
+                                                    buttonHeight: 28
+                                                    text: "▶"
+                                                    visible: root.audioAvailable
+                                                    enabled: root.audioFailedTerm !== modelData.term
+                                                    backgroundColor: Theme.surfaceContainerHigh
+                                                    textColor: Theme.surfaceText
+                                                    onClicked: root.playAudio(modelData)
+                                                }
+                                            }
                                         }
                                         HoverHandler { id: relatedHover; cursorShape: Qt.PointingHandCursor }
                                         TapHandler { enabled: !root.lookupBusy; onTapped: root.focusWord(modelData) }
@@ -772,17 +887,28 @@ PluginComponent {
                     width: parent.width
                     spacing: Theme.spacingS
                     Text {
-                        width: Math.max(0, parent.width - closeHint.width - parent.spacing)
+                        width: Math.max(0, parent.width - dictionariesButton.width - closeHint.width - parent.spacing * 2)
                         text: root.shortcutLabel !== "" ? "Shortcut  " + root.shortcutLabel : "No shortcut detected"
                         elide: Text.ElideRight
                         color: Theme.surfaceVariantText
                         font.pixelSize: Theme.fontSizeSmall
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    DButton {
+                        id: dictionariesButton
+                        width: 110
+                        buttonHeight: 28
+                        text: "Dictionaries"
+                        backgroundColor: Theme.surfaceContainerHigh
+                        textColor: Theme.surfaceText
+                        onClicked: pickLauncher.running = true
                     }
                     Text {
                         id: closeHint
                         text: "Esc  Close"
                         color: Theme.surfaceVariantText
                         font.pixelSize: Theme.fontSizeSmall
+                        anchors.verticalCenter: parent.verticalCenter
                     }
                 }
             }
