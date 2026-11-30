@@ -1,10 +1,11 @@
 import QtQuick
-import QtQuick.Controls
 import Quickshell
 import Quickshell.Io
 import qs.Common
 import qs.Widgets
+import qs.DCommon.Widgets
 import qs.Modules.Plugins
+import "./shared"
 import "scripts/word-navigation.js" as WordNavigation
 
 // Kanji Lookup bar widget for Dux / DankMaterialShell (DMS >= 2.0).
@@ -13,7 +14,10 @@ import "scripts/word-navigation.js" as WordNavigation
 // (BarWidget.qml + Panel.qml). The Omarchy shell pieces are gone:
 //   - qs.Commons / qs.Ui (BarWidget, Panel, KeyboardPanel, WidgetButton,
 //     Style, Color) -> qs.Common / qs.Widgets (PluginComponent,
-//     PopoutComponent, Theme)
+//     PopoutComponent, Theme) plus qs.DCommon.Widgets for the shared
+//     controls (DTextField via shared/DankSearchField, DFlickable,
+//     DButton), so the popout matches the other DMS plugins instead of
+//     using plain QtQuick.Controls pieces.
 //   - omarchy-shell IPC -> a composite-plugin daemon
 //     (KanjiLookupDaemon.qml, IpcHandler target "kanjiLookup") plus the
 //     shell's own widget IPC (`dms ipc call widget toggle kanjiLookup`)
@@ -406,24 +410,21 @@ PluginComponent {
                     id: searchRow
                     width: parent.width
                     spacing: Theme.spacingS
-                    height: 40
+                    // The field drives the row height (DTextField's
+                    // fieldHeight); the Capture button matches it.
+                    height: searchField.implicitHeight
 
-                    TextField {
+                    // The shared DankSearchField from dms-plugins: a DTextField
+                    // with the shell's pill shape, search icon, clear button
+                    // and themed cursor — a plain QtQuick.Controls TextField
+                    // draws a red default cursor and looks out of place.
+                    DankSearchField {
                         id: searchField
                         width: parent.width - captureButton.width - parent.spacing
                         height: parent.height
                         placeholderText: "Search a word or kanji…"
                         maximumLength: root.maxQueryLength * 2
-                        color: Theme.surfaceText
-                        placeholderTextColor: Theme.surfaceVariantText
-                        font.pixelSize: Theme.fontSizeMedium
-                        background: Rectangle {
-                            radius: Theme.cornerRadius
-                            color: Theme.surfaceContainer
-                            border.width: 1
-                            border.color: searchField.activeFocus ? Theme.primary : Theme.outlineVariant
-                        }
-                        onTextChanged: {
+                        onTextEdited: {
                             if (text.trim() === "") root.lookup("")
                             else if (text !== root.lastQuery) {
                                 root.cancelLookup()
@@ -447,41 +448,28 @@ PluginComponent {
                         }
                     }
 
-                    Rectangle {
+                    DButton {
                         id: captureButton
                         width: 96
                         height: parent.height
-                        radius: Theme.cornerRadius
-                        color: captureMouse.containsMouse ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh
-                        border.width: 1
-                        border.color: Theme.outlineVariant
-                        opacity: root.capturing ? 0.6 : 1
-                        Text {
-                            anchors.centerIn: parent
-                            text: root.capturing ? "Capturing…" : "Capture 撮"
-                            color: Theme.surfaceText
-                            font.pixelSize: Theme.fontSizeSmall
-                        }
-                        MouseArea {
-                            id: captureMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            enabled: !root.capturing
-                            onClicked: root.capture()
-                        }
+                        text: root.capturing ? "Capturing…" : "Capture 撮"
+                        backgroundColor: Theme.surfaceContainerHigh
+                        textColor: Theme.surfaceText
+                        enabled: !root.capturing
+                        onClicked: root.capture()
                     }
                 }
 
-                Flickable {
+                // DFlickable (qs.DCommon.Widgets) instead of a plain
+                // Flickable + Qt ScrollBar: it embeds the shell's thin
+                // auto-hiding DScrollbar, wheel momentum and edge fades.
+                DFlickable {
                     id: resultScroll
                     width: parent.width
                     height: 420
                     clip: true
-                    boundsBehavior: Flickable.StopAtBounds
                     contentWidth: width
                     contentHeight: resultColumn.implicitHeight
-                    ScrollBar.vertical: ScrollBar { policy: resultScroll.contentHeight > resultScroll.height + 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
 
                     Column {
                         id: resultColumn
@@ -497,24 +485,14 @@ PluginComponent {
                             font.pixelSize: Theme.fontSizeSmall
                         }
 
-                        Rectangle {
+                        DButton {
                             visible: root.dbMissing
                             width: parent.width
-                            height: 40
-                            radius: Theme.cornerRadius
-                            color: Theme.primary
-                            Text {
-                                anchors.centerIn: parent
-                                text: "Run setup"
-                                color: Theme.onPrimary
-                                font.pixelSize: Theme.fontSizeMedium
-                                font.bold: true
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: setupLauncher.running = true
-                            }
+                            buttonHeight: 40
+                            text: "Run setup"
+                            backgroundColor: Theme.primary
+                            textColor: Theme.onPrimary
+                            onClicked: setupLauncher.running = true
                         }
 
                         Column {
@@ -548,18 +526,14 @@ PluginComponent {
                                 font.pixelSize: Theme.fontSizeSmall
                                 font.bold: true
                             }
-                            Flickable {
+                            DFlickable {
                                 id: kanjiStrip
+                                horizontal: true
                                 width: parent.width
-                                height: 106 + (contentWidth > width + 1 ? 16 : 0)
+                                height: 106
                                 clip: true
                                 contentWidth: kanjiRow.implicitWidth
                                 contentHeight: height
-                                boundsBehavior: Flickable.StopAtBounds
-                                flickableDirection: Flickable.HorizontalFlick
-                                ScrollBar.horizontal: ScrollBar {
-                                    policy: kanjiStrip.contentWidth > kanjiStrip.width + 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
-                                }
                                 Row {
                                     id: kanjiRow
                                     spacing: Theme.spacingS

@@ -199,6 +199,13 @@ What changed vs the Omarchy original, and what is still uncertain:
   is documented for the launcher, not for plugins; the port does not rely
   on it delivering the query to the popout (it is only a fallback in
   `trigger.sh`). The daemon global-var path is the intended delivery.
+- **Shell-native UI:** the search field is the shared `DankSearchField`
+  from hthienloc/dms-plugins (MIT, vendored in `shared/`), i.e. a
+  `DTextField` with the shell's pill shape, search icon, clear button
+  and themed cursor — a plain QtQuick.Controls `TextField` draws a red
+  default cursor. Both scroll areas are `DFlickable` from
+  `qs.DCommon.Widgets`, which embeds the shell's thin auto-hiding
+  `DScrollbar`. The Capture and Run setup buttons are `DButton`s.
 - **Shortcut footer:** the original detected your Hyprland keybind from
   `hyprctl -j binds`. This port drops that detection (keybinds now live
   in any compositor, and the detector was Hyprland-specific); the footer
