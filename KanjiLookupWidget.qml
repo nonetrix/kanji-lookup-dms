@@ -5,6 +5,7 @@ import qs.Common
 import qs.Widgets
 import qs.DCommon.Widgets
 import qs.Modules.Plugins
+import qs.Services
 import "./shared"
 import "scripts/word-navigation.js" as WordNavigation
 import "scripts/result-format.js" as ResultFormat
@@ -304,10 +305,14 @@ PluginComponent {
         ocrProc.running = true
     }
 
-    // Pronunciation audio, streamed from JapanesePod101 (Yomitan's
-    // default audio source) via scripts/play-audio.sh. Nothing is
-    // downloaded. A failed playback shows a quiet status line and
-    // disables that word's button — never an error popup.
+    // Pronunciation audio via scripts/play-audio.sh: the clip is
+    // downloaded and checked before it plays — JapanesePod101
+    // (Yomitan's default audio source) serves a fixed "not
+    // available" recording for words with no audio, which is skipped
+    // in favour of a Wikimedia Commons recording when one exists.
+    // When no source has audio (exit 4) the panel says so with a
+    // toast and disables that word's button; other failures stay a
+    // quiet status line.
     function playAudio(word) {
         if (!word || !root.audioAvailable) return
         var term = String(word.term || "").trim()
@@ -319,7 +324,7 @@ PluginComponent {
         Qt.callLater(function () {
             if (seq !== root.audioSeq) return
             audioProc.command = ["bash", root.scriptPath("play-audio.sh"),
-                ResultFormat.audioUrl(term, word.reading || "")]
+                ResultFormat.audioUrl(term, word.reading || ""), term]
             audioProc.running = true
         })
     }
@@ -398,6 +403,10 @@ PluginComponent {
             if (term !== "" && (exitCode !== 0 || err !== "")) {
                 root.audioFailedTerm = term
                 root.statusText = "No audio for “" + term + "”"
+                // Exit 4 means every source came up empty (the
+                // placeholder is never played): say so out loud.
+                if (exitCode === 4 && typeof ToastService !== "undefined")
+                    ToastService.showInfo("Kanji Lookup", "Audio not available for “" + term + "”")
             }
         }
     }
@@ -594,7 +603,13 @@ PluginComponent {
                                 id: kanjiStrip
                                 horizontal: true
                                 width: parent.width
-                                height: 106
+                                // 120, not 106: the text column can hold a
+                                // two-line meaning plus ON and KUN (~88px
+                                // below the card top), and the meta line is
+                                // anchored to the card bottom — at 106 the
+                                // KUN line and the meta line printed on top
+                                // of each other whenever the meanings wrapped.
+                                height: 120
                                 clip: true
                                 contentWidth: kanjiRow.implicitWidth
                                 contentHeight: height
@@ -612,7 +627,9 @@ PluginComponent {
                                                     ? (index === 0 ? Math.floor((kanjiStrip.width - kanjiRow.spacing) / 2)
                                                         : kanjiStrip.width - kanjiRow.spacing - Math.floor((kanjiStrip.width - kanjiRow.spacing) / 2))
                                                     : 246
-                                            height: 106
+                                            // Same 120 as the strip: see the
+                                            // note on kanjiStrip's height.
+                                            height: 120
                                             radius: Theme.cornerRadius
                                             color: kanjiHover.hovered || activeFocus
                                                 ? Qt.rgba(Theme.surfaceText.r, Theme.surfaceText.g, Theme.surfaceText.b, 0.10)
@@ -695,7 +712,11 @@ PluginComponent {
 
                             Column {
                                 id: focusedContent
-                                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
+                                // The right margin leaves room for the
+                                // speaker button anchored to the card's
+                                // right edge, so the text never runs under
+                                // it (12 when no player is installed).
+                                anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 12; topMargin: 12; bottomMargin: 12; rightMargin: root.audioAvailable ? 64 : 12 }
                                 spacing: Theme.spacingS
                                 Column {
                                     width: parent.width
@@ -730,32 +751,34 @@ PluginComponent {
                                 // Word metadata (JLPT level, pitch accent,
                                 // frequency) on one line, from the same
                                 // shared formatter as the related rows and
-                                // the launcher — plus the streaming audio
-                                // button, shown only when a player exists.
-                                Row {
+                                // the launcher.
+                                Text {
+                                    visible: text !== ""
+                                    text: root.mainWord ? ResultFormat.wordMetaLine(root.mainWord) : ""
                                     width: parent.width
-                                    spacing: Theme.spacingS
-                                    Text {
-                                        width: Math.max(0, parent.width - mainAudioButton.width - parent.spacing)
-                                        visible: text !== ""
-                                        text: root.mainWord ? ResultFormat.wordMetaLine(root.mainWord) : ""
-                                        elide: Text.ElideRight
-                                        color: Theme.surfaceVariantText
-                                        font.pixelSize: Theme.fontSizeSmall
-                                        anchors.verticalCenter: parent.verticalCenter
-                                    }
-                                    DButton {
-                                        id: mainAudioButton
-                                        width: 40
-                                        buttonHeight: 30
-                                        text: "▶"
-                                        visible: root.audioAvailable
-                                        enabled: root.mainWord !== null && root.audioFailedTerm !== root.mainWord.term
-                                        backgroundColor: Theme.surfaceContainerHigh
-                                        textColor: Theme.surfaceText
-                                        onClicked: root.playAudio(root.mainWord)
-                                    }
+                                    elide: Text.ElideRight
+                                    color: Theme.surfaceVariantText
+                                    font.pixelSize: Theme.fontSizeSmall
                                 }
+                            }
+                            // The speaker button is anchored to the card's
+                            // right edge, vertically centred — it used to
+                            // sit in the meta row, in the text flow, so it
+                            // drifted left whenever the meta line was
+                            // empty. Icon-only: a volume_up glyph, not
+                            // the ▶ text glyph.
+                            DButton {
+                                id: mainAudioButton
+                                width: 40
+                                buttonHeight: 30
+                                iconName: "volume_up"
+                                tooltipText: "Play pronunciation"
+                                visible: root.audioAvailable
+                                enabled: root.mainWord !== null && root.audioFailedTerm !== root.mainWord.term
+                                backgroundColor: Theme.surfaceContainerHigh
+                                textColor: Theme.surfaceText
+                                anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                                onClicked: root.playAudio(root.mainWord)
                             }
                             // The kanji cards and related rows were clickable
                             // (focusKanji / focusWord) but this card had no
@@ -804,7 +827,10 @@ PluginComponent {
 
                                         Column {
                                             id: relatedContent
-                                            anchors { left: parent.left; right: parent.right; leftMargin: 12; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                                            // Right margin leaves room for
+                                            // the speaker button anchored to
+                                            // the row's right edge.
+                                            anchors { left: parent.left; right: parent.right; leftMargin: 12; rightMargin: root.audioAvailable ? 64 : 12; verticalCenter: parent.verticalCenter }
                                             spacing: 3
                                             Row {
                                                 width: parent.width
@@ -834,30 +860,32 @@ PluginComponent {
                                                 color: Theme.surfaceVariantText
                                                 font.pixelSize: Theme.fontSizeSmall
                                             }
-                                            Row {
+                                            Text {
+                                                visible: text !== ""
+                                                text: ResultFormat.wordMetaLine(modelData)
                                                 width: parent.width
-                                                spacing: Theme.spacingS
-                                                Text {
-                                                    width: Math.max(0, parent.width - relatedAudioButton.width - parent.spacing)
-                                                    visible: text !== ""
-                                                    text: ResultFormat.wordMetaLine(modelData)
-                                                    elide: Text.ElideRight
-                                                    color: Theme.surfaceVariantText
-                                                    font.pixelSize: Theme.fontSizeSmall
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                }
-                                                DButton {
-                                                    id: relatedAudioButton
-                                                    width: 40
-                                                    buttonHeight: 28
-                                                    text: "▶"
-                                                    visible: root.audioAvailable
-                                                    enabled: root.audioFailedTerm !== modelData.term
-                                                    backgroundColor: Theme.surfaceContainerHigh
-                                                    textColor: Theme.surfaceText
-                                                    onClicked: root.playAudio(modelData)
-                                                }
+                                                elide: Text.ElideRight
+                                                color: Theme.surfaceVariantText
+                                                font.pixelSize: Theme.fontSizeSmall
                                             }
+                                        }
+                                        // Speaker button, anchored to the
+                                        // row's right edge and vertically
+                                        // centred — never in the text flow,
+                                        // so it stays put even when the
+                                        // meta line is empty.
+                                        DButton {
+                                            id: relatedAudioButton
+                                            width: 40
+                                            buttonHeight: 28
+                                            iconName: "volume_up"
+                                            tooltipText: "Play pronunciation"
+                                            visible: root.audioAvailable
+                                            enabled: root.audioFailedTerm !== modelData.term
+                                            backgroundColor: Theme.surfaceContainerHigh
+                                            textColor: Theme.surfaceText
+                                            anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                                            onClicked: root.playAudio(modelData)
                                         }
                                         HoverHandler { id: relatedHover; cursorShape: Qt.PointingHandCursor }
                                         TapHandler { enabled: !root.lookupBusy; onTapped: root.focusWord(modelData) }

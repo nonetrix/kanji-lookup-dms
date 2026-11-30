@@ -1,23 +1,8 @@
 #!/bin/bash
-# Play one pronunciation audio URL (streamed, nothing is downloaded).
-# Used by KanjiLookupWidget.qml's speaker buttons; the URL comes from
-# scripts/result-format.js (JapanesePod101, Yomitan's default audio
-# source). Tries mpv, then ffplay. Exits non-zero when no player is
-# installed or the stream cannot be played, so the widget can say so
-# quietly instead of popping an error.
+# Play one word's pronunciation audio (see scripts/play-audio.py):
+# JapanesePod101 first, a Wikimedia Commons recording second, never
+# the JapanesePod101 "not available" placeholder; exits 4 when no
+# source has audio, so the widget can say so with a toast.
+# Usage: play-audio.sh <japanesepod101-url> <term>
 set -uo pipefail
-
-url="${1:-}"
-if [[ -z $url ]]; then
-    echo "play-audio: no URL given" >&2
-    exit 2
-fi
-
-if command -v mpv >/dev/null 2>&1; then
-    exec mpv --no-video --really-quiet "$url"
-elif command -v ffplay >/dev/null 2>&1; then
-    exec ffplay -nodisp -autoexit -loglevel error "$url"
-else
-    echo "play-audio: need mpv or ffplay to play pronunciation audio" >&2
-    exit 3
-fi
+exec python3 "$(dirname -- "$0")/play-audio.py" "$@"

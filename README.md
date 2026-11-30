@@ -146,14 +146,17 @@ first; English is only searched when the query has no Japanese characters
 and nothing Japanese matched. No stemming yet, so `cats` won't find
 `cat`.
 
-Pronunciation audio is streamed, never downloaded: the ▶ button on the
-main word (and on related rows) plays the word from JapanesePod101 —
+Pronunciation audio is downloaded, then played: the speaker button on
+the main word (and on related rows) plays the word from JapanesePod101 —
 Yomitan's default audio source, the same endpoint Jisho.org uses — via
-`scripts/play-audio.sh`, which tries `mpv` and then `ffplay`. The buttons
-only appear when one of those players is installed; if a word has no
-recording, the button quietly disables itself and the panel says so in
-the status line — there is no error popup. No offline audio is bundled
-(the Yomitan dictionary format has no audio field).
+`scripts/play-audio.sh`, which tries `mpv` and then `ffplay`. The clip
+is checked before it plays: JapanesePod101 serves a fixed "not
+available" recording for words with no audio, which is skipped in
+favour of a Wikimedia Commons recording (Wiktionary's pronunciation
+audio) when one exists. The buttons only appear when one of those
+players is installed; if no source has audio, the panel says so with a
+toast ("Audio not available") and the button disables itself. No offline
+audio is bundled (the Yomitan dictionary format has no audio field).
 
 It is also a launcher search provider: open the DMS launcher and type
 `kanji hello` (the trigger is `kanji`, changeable in the plugin settings).
@@ -350,12 +353,18 @@ What changed vs the Omarchy original, and what is still uncertain:
   (`tests/test_result_format.py`), so the three surfaces cannot drift
   apart. The main word card and related rows render the same meta line
   as each other; the kanji strip renders its own through the same module.
-- **Streaming audio:** the speaker buttons play pronunciation audio
-  streamed from JapanesePod101 (Yomitan's default audio source, the same
-  endpoint Jisho.org uses) through `scripts/play-audio.sh` (`mpv`, else
-  `ffplay`). Nothing is downloaded and no offline audio is bundled — the
-  Yomitan format has no audio field. No Yomitan code is used anywhere in
-  this plugin; all code is written from scratch, dictionary data only.
+- **Pronunciation audio:** the speaker buttons (a `volume_up` icon,
+  anchored to the right edge of the main card and every related row)
+  play audio downloaded first and checked before it plays:
+  JapanesePod101 (Yomitan's default audio source, the same endpoint
+  Jisho.org uses) through `scripts/play-audio.py` (`mpv`, else
+  `ffplay`); its fixed "not available" placeholder clip (52,288 bytes,
+  md5 `7e2c2f954ef6051373ba916f000168dc`) is detected by hash and never
+  played, and a Wikimedia Commons recording is tried instead. When no
+  source has audio the script exits 4 and the widget shows an "Audio
+  not available" toast. No offline audio is bundled — the Yomitan
+  format has no audio field. No Yomitan code is used anywhere in this
+  plugin; all code is written from scratch, dictionary data only.
 - **No exec bit required:** every script the shell launches is invoked
   through an explicit interpreter (`bash` for `.sh`, `python3` for
   `.py`), including the widget's **Run setup** button and all keybind
