@@ -2,7 +2,7 @@
 //
 // One source of truth for how a dictionary word's metadata is shown, so
 // the kanji cards, the main word card, the related rows and the launcher
-// tiles all render the same labels. Pure functions, no I/O — unit-tested
+// rows all render the same labels. Pure functions, no I/O — unit-tested
 // in tests/test_result_format.py (run under node). Imported by QML as
 //   import "scripts/result-format.js" as ResultFormat
 // and by the launcher the same way; keep it plain JS (no .pragma library,
@@ -54,7 +54,7 @@ function kanjiMetaLine(entry) {
             jlptLabel(entry.jlpt)].filter(Boolean).join("  ·  ");
 }
 
-// Launcher tile subtitle: "reading — glosses".
+// Launcher row subtitle: "reading — glosses".
 function launcherComment(word) {
     if (!word) return "";
     var reading = word.reading || "";
@@ -95,8 +95,9 @@ function parseLauncherAction(action) {
     return { term: payload, reading: "", glosses: "" };
 }
 
-// A full launcher tile item for one word: the term as a big kanji glyph
-// tile (unicode: icon), reading + glosses as the subtitle.
+// A full launcher item for one word, shown as a list row: the term
+// with a small kanji glyph icon (unicode: icon), reading + glosses
+// as the subtitle.
 function launcherItem(word) {
     return {
         name: word.term || "",

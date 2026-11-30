@@ -8,15 +8,16 @@ import "scripts/result-format.js" as ResultFormat
 //
 // Type "kanji hello" in the launcher: the trigger ("kanji", changeable in
 // settings) strips off, the rest is looked up in the offline dictionary
-// via scripts/lookup-json.py, and each match becomes a tile in the
-// launcher — the term as a big kanji glyph, reading + glosses underneath
-// (same tile style as DankGifSearch: the manifest requests tile viewMode,
-// enforced). Enter copies the term to the clipboard; the context menu
+// via scripts/lookup-json.py, and each match becomes a row in the
+// launcher — the term with a small kanji glyph icon, reading + glosses
+// as the subtitle. (The manifest used to request tile viewMode, but
+// tiles all look alike when words share a first kanji, so list rows
+// it is.) Enter copies the term to the clipboard; the context menu
 // offers Open in Kanji Lookup / Copy reading / Copy definition;
 // Shift+Enter pastes the term (getPasteText / getPasteArgs).
 //
 // getItems() is synchronous but a dictionary lookup is not, so while a
-// lookup runs it returns a "Searching…" tile, and when the results land
+// lookup runs it returns a "Searching…" row, and when the results land
 // it tells the launcher to ask again — via pluginService
 // .requestLauncherUpdate(), which is what DLauncherV2 listens to. (The
 // old code only emitted the itemsChanged signal, which nothing in
@@ -24,7 +25,7 @@ import "scripts/result-format.js" as ResultFormat
 // never again: a lookup finishing never refreshed the list.) Only one
 // lookup runs at a time: a newer query waits for the running one to
 // finish, then takes its place. A failed lookup shows a "Lookup failed"
-// tile instead of silently returning nothing.
+// row instead of silently returning nothing.
 QtObject {
     id: root
 
@@ -200,7 +201,7 @@ QtObject {
             console.warn("KanjiLookup launcher: unknown action:", action)
             return
         }
-        // Enter on a word tile copies the term (the context menu opens
+        // Enter on a word row copies the term (the context menu opens
         // it in the widget instead).
         Quickshell.execDetached(["dms", "cl", "copy", word.term])
         root.showToast("Copied " + word.term)

@@ -28,7 +28,7 @@ estimated from community study lists, see resources/README.md; word levels
 come from the JLPT dictionary itself).
 
 > **Status: v0.1.0.** The dictionary rebuild and the widget have been
-> tested on a live DMS install; the launcher tiles and pronunciation audio
+> tested on a live DMS install; the launcher rows and pronunciation audio
 > below are new in this version — please file issues / PRs with what you
 > find. The known-uncertain spots are listed in [Port notes](#port-notes).
 
@@ -157,14 +157,14 @@ the status line — there is no error popup. No offline audio is bundled
 
 It is also a launcher search provider: open the DMS launcher and type
 `kanji hello` (the trigger is `kanji`, changeable in the plugin settings).
-Each match is a tile — the term as a big kanji glyph, reading and glosses
-underneath. Enter copies the term to the clipboard; right-click a tile for
+Each match is a row — the term with a small kanji glyph icon, reading and
+glosses underneath. Enter copies the term to the clipboard; right-click a row for
 **Open in Kanji Lookup**, **Copy reading** and **Copy definition**;
 Shift+Enter pastes the term into the focused window. The launcher runs the
 same `lookup-json.py` in the background (one lookup at a time, newer queries
 replace older ones), so results appear a beat after typing; while it works
-you see a "Searching…" tile, and a failed lookup shows a "Dictionary lookup
-failed" tile instead of an empty list. If the dictionary is not built yet,
+you see a "Searching…" row, and a failed lookup shows a "Dictionary lookup
+failed" row instead of an empty list. If the dictionary is not built yet,
 the launcher shows a single item that opens the panel, where the **Run
 setup** button builds it. New files in an already-loaded plugin directory
 need a shell restart to be picked up: after updating the plugin, run
@@ -291,12 +291,13 @@ What changed vs the Omarchy original, and what is still uncertain:
   surface (`KanjiLookupLauncher.qml`, trigger `kanji`, following the
   bundled LauncherExample and DankGifSearch in dux-plugins). The shell can
   load a `launcher` component from a composite plugin's `components` map,
-  so no separate plugin is needed. Results are tiles (the manifest
-  requests `"viewMode": "tile"`, enforced): each word is a kanji glyph
-  tile with reading and glosses underneath, built by the shared
-  `scripts/result-format.js` formatter. `getItems()` is synchronous while
-  the lookup is not, so while a lookup runs it returns a "Searching…"
-  tile, and when results land it calls
+  so no separate plugin is needed. Results are list rows (the default
+  viewMode — the manifest used to request `"viewMode": "tile"`, enforced,
+  but tiles all look alike when words share a first kanji): each word is
+  a row with a small kanji glyph icon and reading and glosses underneath,
+  built by the shared `scripts/result-format.js` formatter. `getItems()`
+  is synchronous while the lookup is not, so while a lookup runs it
+  returns a "Searching…" row, and when results land it calls
   `pluginService.requestLauncherUpdate()` — that is what DLauncherV2
   listens to (the old code only emitted the `itemsChanged` signal, which
   nothing in DLauncherV2 is wired to, so results appeared once and then
@@ -304,7 +305,7 @@ What changed vs the Omarchy original, and what is still uncertain:
   DankGifSearch: `{ icon, text, closeLauncher, action: function }`)
   offers Open in Kanji Lookup / Copy reading / Copy definition;
   Shift+Enter pastes via `getPasteText` / `getPasteArgs`. A failed lookup
-  shows a "Dictionary lookup failed" tile instead of an empty list.
+  shows a "Dictionary lookup failed" row instead of an empty list.
 - **English search:** `lookup-json.py` also searches the English glosses
   (`find_english`, match kind `"english"`): whole-gloss matches first,
   then whole-word matches, case-insensitive, capped like every other
@@ -334,7 +335,7 @@ What changed vs the Omarchy original, and what is still uncertain:
   and the panel asks for a rebuild.
 - **Shared formatting:** `scripts/result-format.js` is the one source of
   truth for how word metadata is shown — JLPT / pitch / frequency meta
-  lines, kanji meta lines, launcher tile comments and action payloads,
+  lines, kanji meta lines, launcher comments and action payloads,
   and the audio URL — used by the widget, the launcher and the tests
   (`tests/test_result_format.py`), so the three surfaces cannot drift
   apart. The main word card and related rows render the same meta line
