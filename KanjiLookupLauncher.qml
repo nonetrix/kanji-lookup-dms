@@ -52,7 +52,11 @@ QtObject {
         }
     }
 
-    Process {
+    // NOTE: QtObject has no default property, so a bare child Process {}
+    // is a compile error ("Cannot assign to non-existent default
+    // property") — and DMS aborts loading the whole plugin when any
+    // surface fails to compile. The Process must be a named property.
+    property Process lookupProc: Process {
         id: lookupProc
         stdout: StdioCollector { id: lookupOut; waitForEnd: true }
         stderr: StdioCollector { id: lookupErr; waitForEnd: true }
