@@ -25,6 +25,14 @@ PluginSettings {
     }
 
     StringSetting {
+        settingKey: "trigger"
+        label: "Launcher trigger"
+        description: "Type this prefix in the launcher to search the dictionary, e.g. kanji hello."
+        placeholder: "kanji"
+        defaultValue: "kanji"
+    }
+
+    StringSetting {
         settingKey: "shortcutHint"
         label: "Shortcut label"
         description: "Shown in the panel footer, e.g. Super+Shift+J. Display only — set the actual keybind in your compositor config (see README, scripts/trigger.sh)."

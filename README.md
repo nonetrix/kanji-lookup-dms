@@ -107,6 +107,15 @@ won't match `hello`. Japanese matches always rank first; English is only
 searched when the query has no Japanese characters and nothing Japanese
 matched. No stemming yet, so `cats` won't find `cat`.
 
+It is also a launcher search provider: open the DMS launcher and type
+`kanji hello` (the trigger is `kanji`, changeable in the plugin settings).
+Each match shows its reading and glosses; picking one opens the panel on
+that word. Right-click a result to copy the word instead. The launcher
+runs the same `lookup-json.py` in the background (one lookup at a time,
+newer queries replace older ones), so results appear a beat after typing.
+If the dictionary is not built yet, the launcher shows a single item that
+opens the panel, where the **Run setup** button builds it.
+
 The CLI uses the same lookup as the panel:
 
 ```sh
@@ -224,6 +233,17 @@ What changed vs the Omarchy original, and what is still uncertain:
   niri / sway, and symlinks the plugin into `~/.config/dms/plugins/`.
   It leaves an existing symlink there alone (e.g. one Home Manager
   manages) instead of replacing it with a direct link.
+- **Launcher search provider:** the plugin also registers a `launcher`
+  surface (`KanjiLookupLauncher.qml`, trigger `kanji`, following the
+  bundled LauncherExample and the kaomojiPicker launcher in
+  hthienloc/dms-plugins). The shell can load a `launcher` component from
+  a composite plugin's `components` map, so no separate plugin is
+  needed. `getItems()` is synchronous while the lookup is not, so it
+  returns the last completed results and runs `lookup-json.py` (through
+  `bounded-run.py`, same as the widget) in the background, emitting
+  `itemsChanged()` when results land; picking an item runs
+  `scripts/open-word.sh`, which hands the word to the daemon
+  (`dms ipc call kanjiLookup lookup`) and opens the popout.
 - **English search:** `lookup-json.py` also searches the English glosses
   (`find_english`, match kind `"english"`): whole-gloss matches first,
   then whole-word matches, case-insensitive, capped like every other
