@@ -1,0 +1,220 @@
+# Kanji Lookup for Dux / DMS
+
+Select Japanese text, copy it, or capture it off the screen with OCR, and the
+reading and meaning come up immediately. An offline dictionary for the Dux
+(DankMaterialShell) bar, built from JMdict and KANJIDIC2.
+
+This is a port of the Omarchy plugin
+[Expri-commits/kanji-lookup](https://github.com/Expri-commits/kanji-lookup)
+(v0.1.3) to Dux Modular Shell / DankMaterialShell. The dictionary engine is
+unchanged; only the shell integration was rewritten (see
+[Port notes](#port-notes) below).
+
+The goal is a quick answer: look a word up and get back to what you were
+reading. This is not a study tool and will not become one; it does not teach
+Japanese, and features like Anki integration are out of scope.
+
+The panel shows the kanji that make up the word as small cards, the focused
+word with its reading and full definition, and related entries underneath.
+Clicking a related entry focuses it and puts the previous word first in the
+list. Tab moves through cards and entries, Enter or Space opens one, Escape
+closes the panel. Kanji cards show meanings, on/kun readings, and estimated
+JLPT levels from community study lists (see resources/README.md).
+
+> **Status: v0.1.0, untested on a live DMS install.** This port was written
+> from the DMS 2.2 plugin docs without a running shell to test against, so
+> expect rough edges. Please file issues / PRs with what you find — the
+> known-uncertain spots are listed in [Port notes](#port-notes).
+
+## Install
+
+```sh
+git clone https://github.com/nonetrix/kanji-lookup-dms ~/.config/dms/plugins/kanjiLookup
+# or: clone it anywhere, then run its setup.sh — it symlinks it in for you
+~/.config/dms/plugins/kanjiLookup/setup.sh
+```
+
+Then in DMS: Settings → Plugins → Scan → enable **Kanji Lookup**, and add
+the widget to your bar (Settings → Bar → Add widget).
+
+`setup.sh` also builds the dictionaries (see below), checks for the OCR
+tools, and prints keybind snippets. It never edits your compositor config.
+
+## First run and the dictionaries
+
+Manual setup is required after installation: the dictionaries must be
+downloaded and built locally through the setup wizard. The repository does
+not ship the dictionary data. The build script downloads JMdict and
+KANJIDIC2 from the canonical jmdict-simplified releases, caches the zip
+files in `~/.local/share/kanji-lookup/src/`, and compiles them into one
+sqlite database (about 20 MB) at `~/.local/share/kanji-lookup/jmdict.db`.
+That download and build is why the first run takes a few minutes. Running
+the script again skips the downloads and finishes in under a second. After
+the build, lookups work fully offline and take about 30 ms.
+
+Until the dictionaries are built, the panel opens with a **Run setup**
+button; it opens the wizard in a terminal. You can also start it by hand:
+
+```sh
+~/.config/dms/plugins/kanjiLookup/setup.sh
+```
+
+## Use
+
+Click the 辞 button in the bar. The label is the kanji 辞, read ji, as in
+辞書 (dictionary). You can bind a key as well; `setup.sh` prints the
+snippets, because DMS keeps keybinds in your compositor config and no
+plugin installs them silently.
+
+```sh
+# Hyprland (~/.config/hypr/hyprland.conf)
+bind = SUPER SHIFT, J, exec, ~/.config/dms/plugins/kanjiLookup/scripts/trigger.sh
+
+# niri (~/.config/niri/config.kdl)
+Mod+Shift+J { spawn "sh" "-c" "~/.config/dms/plugins/kanjiLookup/scripts/trigger.sh"; }
+
+# sway (~/.config/sway/config)
+bindsym $mod+Shift+j exec ~/.config/dms/plugins/kanjiLookup/scripts/trigger.sh
+```
+
+`scripts/trigger.sh` is the keybind entry point. It reads the primary
+selection and clipboard, hands both to the plugin daemon
+(`dms ipc call kanjiLookup smartTrigger`), which looks up the freshest
+selection changed within the last 5 seconds and otherwise starts a region
+capture, then opens the widget popout
+(`dms ipc call widget toggle kanjiLookup`). Apps that never publish a
+selection still work after Ctrl+C.
+
+The Capture button (撮) starts a region capture: drag a box over Japanese
+text and the result lands in the search field; a longer sentence lists the
+dictionary words found in it. Uncertain readings are retried on a cleaned-up,
+enlarged copy of the selection, which fixes outlined text on bright
+backgrounds. Recognition is still imperfect on stylized fonts or clipped
+characters.
+
+The CLI uses the same lookup as the panel:
+
+```sh
+python3 scripts/lookup-json.py 敬語
+```
+
+You can also drive the plugin over IPC directly (daemon must be loaded):
+
+```sh
+dms ipc call kanjiLookup lookup 敬語        # open the panel on a word
+dms ipc call kanjiLookup capture           # open the panel and start a capture
+dms ipc call widget toggle kanjiLookup     # just open / close the panel
+```
+
+## Uninstall
+
+Remove the plugin directory and the data directory:
+
+```sh
+rm -rf ~/.config/dms/plugins/kanjiLookup ~/.local/share/kanji-lookup
+```
+
+If you added the keybind, also remove the `trigger.sh` line from your
+compositor config. If you installed the OCR data and don't need Japanese
+elsewhere, remove `tesseract-data-jpn` / `tesseract-data-jpn_vert` (Arch)
+or the equivalent for your distro.
+
+## Resource limits
+
+Finite background helpers run through `scripts/bounded-run.py`, which
+enforces these deadlines and output budgets **before** data reaches the
+shell:
+
+| Helper | Deadline | Maximum stdout |
+| --- | --- | --- |
+| Dictionary lookup | 10 seconds | 1 MiB |
+| OCR, including region selection | 120 seconds | 16 KiB |
+| Dictionary schema check | 5 seconds | 1 KiB |
+
+Each helper also has an 8 KiB stderr budget, including guard diagnostics.
+Timeout, output overflow, or cancellation kills the helper's private
+process group and its descendants. Oversized responses fail rather than
+returning truncated JSON. Searches accept at most 4,096 characters.
+Dictionary results and the panel both cap kanji cards at 32; related words
+remain capped at 25.
+
+The interactive setup wizard runs separately in a terminal, without these
+background-helper deadlines. Selection watchers are intentionally
+long-lived; they emit fixed state markers rather than selected text.
+
+## Development
+
+```sh
+# live development: symlink your checkout in and reload without restarting
+ln -sf ~/path/to/kanji-lookup-dms ~/.config/dms/plugins/kanjiLookup
+dms ipc call plugins reload kanjiLookup
+dms ipc call plugins list
+```
+
+Run the tests (same suite as the original; image tests skip when
+Tesseract / ImageMagick are missing):
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+## Port notes
+
+What changed vs the Omarchy original, and what is still uncertain:
+
+- **Shell API:** `manifest.json` + `BarWidget.qml` / `Panel.qml` using
+  `qs.Commons` / `qs.Ui` (`BarWidget`, `Panel`, `KeyboardPanel`,
+  `WidgetButton`, `Style`, `Color`) became `plugin.json` +
+  `KanjiLookupWidget.qml` using `qs.Common` / `qs.Widgets`
+  (`PluginComponent`, `PopoutComponent`, `Theme`). The panel UI is plain
+  QtQuick / QtQuick.Controls inside the popout instead of the Omarchy
+  `Button` / `PanelToolTip` components, so tooltips on kanji/related
+  entries were dropped in this version.
+- **Target shell:** Dux Modular Shell (the DMS rename), plugin docs v2.2,
+  `requires_dms >= 2.0.0`. Plugins live in `~/.config/dms/plugins/`,
+  not `~/.config/DankMaterialShell/plugins/`.
+- **Composite plugin:** the port is `type: "composite"` with a `daemon`
+  and a `widget` surface. The daemon (`KanjiLookupDaemon.qml`) owns the
+  `wl-paste --watch` selection watchers and the `IpcHandler` target
+  `kanjiLookup`; the widget reads the daemon's requests through
+  `PluginService` global variables (`pendingQuery`, `captureRequest`).
+  **Uncertain:** whether DMS routes `dms ipc call kanjiLookup …` to a
+  daemon `IpcHandler` with that target, and whether a daemon
+  `PluginComponent` root is accepted. If the daemon IPC does not work,
+  `scripts/trigger.sh` falls back to the shell's widget IPC.
+- **Opening the popout:** DMS has no documented API for a plugin to open
+  its own popout, so `trigger.sh` opens it with
+  `dms ipc call widget toggle kanjiLookup` after calling the daemon. The
+  widget id is assumed to be the plugin id (`kanjiLookup`) — check with
+  `dms ipc call widget list` if the toggle does nothing.
+- **Query delivery:** `dms ipc call widget toggleQuery <id> "<text>"`
+  is documented for the launcher, not for plugins; the port does not rely
+  on it delivering the query to the popout (it is only a fallback in
+  `trigger.sh`). The daemon global-var path is the intended delivery.
+- **Shortcut footer:** the original detected your Hyprland keybind from
+  `hyprctl -j binds`. This port drops that detection (keybinds now live
+  in any compositor, and the detector was Hyprland-specific); the footer
+  shows the `shortcutHint` string from plugin Settings instead, which
+  you type in yourself.
+- **Setup:** `setup.sh` no longer touches `~/.config/hypr/bindings.lua`
+  or `omarchy pkg` / `omarchy plugin`. It prints install commands for
+  Arch / Debian / Fedora / NixOS and keybind snippets for Hyprland /
+  niri / sway, and symlinks the plugin into `~/.config/dms/plugins/`.
+- **Unchanged engine:** `scripts/lookup-json.py`, `scripts/build-db.py`,
+  `scripts/ocr.sh`, `scripts/bounded-run.py`,
+  `scripts/selection-state.js`, `scripts/word-navigation.js`,
+  `scripts/selection-watch-event.sh`, `resources/jlpt-levels.json` are
+  carried over from the original (MIT). The engine tests in `tests/`
+  are carried over too (the Omarchy-specific `test_setup.py`,
+  `test_shortcut_hint.py` and `test_panel_ocr.py` were dropped). The OCR
+  image fixtures (`tests/fixtures/`) are binary PNGs and are not in this
+  repo's GitHub snapshot — the recognition tests in `test_ocr.py` skip
+  when they are absent; copy them from the original repo if you want to
+  run those tests locally.
+
+## License
+
+Plugin code is MIT; see LICENSE. JMdict and KANJIDIC2 are © EDRDG under
+CC BY-SA 4.0; see LICENSE-EDRDG (https://www.edrdg.org/edrdg/licence.html).
+JLPT level estimates come from Jonathan Waller's study pages; see
+resources/README.md.
