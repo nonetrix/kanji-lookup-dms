@@ -105,3 +105,58 @@ function audioUrl(term, reading) {
     var kana = encodeURIComponent(reading || term || "");
     return AUDIO_BASE + "?kanji=" + kanji + "&kana=" + kana;
 }
+
+// Non-word launcher rows. The launcher returns these while a lookup runs or
+// when it cannot produce results, so their shape lives here with the other
+// launcher rows instead of being duplicated in QML.
+function searchingItem(query) {
+    return [{
+        name: "Searching…",
+        icon: "material:hourglass_empty",
+        comment: query,
+        action: "none",
+        categories: ["Kanji Lookup"]
+    }];
+}
+
+function lookupFailedItem(detail) {
+    return {
+        name: "Dictionary lookup failed",
+        icon: "material:error",
+        comment: detail,
+        action: "none",
+        categories: ["Kanji Lookup"]
+    };
+}
+
+function noResultsItem() {
+    return {
+        name: "No results found",
+        icon: "material:search_off",
+        comment: "Try a different word",
+        action: "none",
+        categories: ["Kanji Lookup"]
+    };
+}
+
+// One row that opens the widget, which shows the Run setup button. Used for
+// both DB_MISSING and DB_OUTDATED.
+function dictionarySetupItem() {
+    return {
+        name: "Dictionary not built yet",
+        icon: "material:download",
+        comment: "Open Kanji Lookup to build the dictionary",
+        action: "open:",
+        categories: ["Kanji Lookup"]
+    };
+}
+
+// Cap a lookup response at maxItems rows, main word first.
+function launcherItems(data, maxItems) {
+    var words = (data.main ? [data.main] : []).concat(data.related || []);
+    if (words.length === 0) return [noResultsItem()];
+    var items = [];
+    for (var j = 0; j < words.length && items.length < maxItems; j++)
+        items.push(launcherItem(words[j]));
+    return items;
+}

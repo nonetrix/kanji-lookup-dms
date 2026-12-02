@@ -95,6 +95,7 @@ PluginComponent {
     // clear and nil offers invalidate it. A watcher restarts itself
     // 5s after it exits.
     component SelectionWatch : Process {
+        id: watch
         required property string source
         running: true
         command: source === "primary"
@@ -102,10 +103,11 @@ PluginComponent {
             : ["wl-paste", "--watch", "bash", root.scriptPath("selection-watch-event.sh")]
         stdout: SplitParser { onRead: function(data) { root.recordSelectionEvent(source, data) } }
         onExited: { root.resetWatch(source); retry.start() }
-        Timer {
-            id: retry
+        // Process has no default property for children: declare the retry
+        // timer as a named property instead of a bare child object.
+        property Timer retry: Timer {
             interval: 5000
-            onTriggered: { root.resetWatch(source); parent.running = true }
+            onTriggered: { root.resetWatch(source); watch.running = true }
         }
     }
 

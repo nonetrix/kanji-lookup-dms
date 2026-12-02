@@ -1,6 +1,5 @@
 import QtQuick
 import Quickshell
-import Quickshell.Io
 import qs.Services
 import "scripts/result-format.js" as ResultFormat
 
@@ -16,8 +15,10 @@ import "scripts/result-format.js" as ResultFormat
 // getItems() is synchronous but a lookup is not, so while one runs it
 // returns a "Searching…" row, and when results land it asks the
 // launcher to refresh via pluginService.requestLauncherUpdate().
-// That is what DLauncherV2 listens to. One lookup runs at a time; a
-// newer query waits, then takes its place. A failed lookup shows a
+// That is what DLauncherV2 listens to. The lookup process and its
+// single-flight queue live in KanjiLookupLookupClient.qml; row shapes
+// live in scripts/result-format.js. One lookup runs at a time; a newer
+// query waits, then takes its place. A failed lookup shows a
 // "Lookup failed" row instead of silently returning nothing.
 QtObject {
     id: root
@@ -28,11 +29,12 @@ QtObject {
     signal itemsChanged()
 
     readonly property string pluginId: "kanjiLookup"
-    readonly property int maxItems: 8
 
-    property var results: []
-    property string currentQuery: ""
-    property string runningQuery: ""
+    // QtObject has no default property: declare the backend as a named
+    // property, not a bare child. It signals when new results are ready.
+    property var lookup: KanjiLookupLookupClient {
+        onFinished: root.notifyResultsChanged()
+    }
 
     function scriptPath(name) {
         return String(Qt.resolvedUrl("scripts/" + name)).replace(/^file:\/\//, "")
@@ -56,51 +58,6 @@ QtObject {
         }
     }
 
-    // NOTE: QtObject has no default property, so a bare child Process {}
-    // is a compile error ("Cannot assign to non-existent default
-    // property"). DMS aborts loading the whole plugin when any
-    // surface fails to compile. The Process must be a named property.
-    property Process lookupProc: Process {
-        id: lookupProc
-        stdout: StdioCollector { id: lookupOut; waitForEnd: true }
-        stderr: StdioCollector { id: lookupErr; waitForEnd: true }
-        onExited: function(exitCode) {
-            var finished = root.runningQuery
-            root.runningQuery = ""
-            if (exitCode === 0) {
-                try {
-                    root.results = root.itemsFromResult(JSON.parse(String(lookupOut.text || "{}")))
-                } catch (e) {
-                    console.warn("KanjiLookup launcher: bad lookup output:", e)
-                    root.results = [root.lookupFailedItem("Invalid dictionary response")]
-                }
-            } else {
-                var err = String(lookupErr.text || "").trim()
-                if (err.indexOf("DB_MISSING") !== -1 || err.indexOf("DB_OUTDATED") !== -1) {
-                    // No dictionary yet: one item that opens the widget,
-                    // which shows the Run setup button.
-                    root.results = [{
-                        name: "Dictionary not built yet",
-                        icon: "material:download",
-                        comment: "Open Kanji Lookup to build the dictionary",
-                        action: "open:",
-                        categories: ["Kanji Lookup"]
-                    }]
-                } else {
-                    console.warn("KanjiLookup launcher: lookup failed:", err.split("\n")[0])
-                    root.results = [root.lookupFailedItem(err.split("\n")[0] || ("lookup failed (" + exitCode + ")"))]
-                }
-            }
-            // A newer query arrived while this one ran: look that up next
-            // instead of showing stale results.
-            if (root.currentQuery !== "" && root.currentQuery !== finished) {
-                root.startLookup(root.currentQuery)
-                return
-            }
-            root.notifyResultsChanged()
-        }
-    }
-
     // DLauncherV2 refreshes on PluginService.requestLauncherUpdate; the
     // itemsChanged signal is kept for the older launcher path. Named
     // notifyResultsChanged, not resultsChanged: QML auto-generates a
@@ -112,63 +69,13 @@ QtObject {
             root.pluginService.requestLauncherUpdate(root.pluginId)
     }
 
-    function startLookup(query) {
-        root.runningQuery = query
-        lookupProc.command = ["python3", root.scriptPath("bounded-run.py"), "lookup",
-            "python3", root.scriptPath("lookup-json.py"), "--", query]
-        lookupProc.running = true
-    }
-
-    function searchingItem(query) {
-        return [{
-            name: "Searching…",
-            icon: "material:hourglass_empty",
-            comment: query,
-            action: "none",
-            categories: ["Kanji Lookup"]
-        }]
-    }
-
-    function lookupFailedItem(detail) {
-        return {
-            name: "Dictionary lookup failed",
-            icon: "material:error",
-            comment: detail,
-            action: "none",
-            categories: ["Kanji Lookup"]
-        }
-    }
-
     function getItems(query) {
         var q = String(query || "").trim()
-        if (q === "") {
-            root.currentQuery = ""
-            return []
-        }
-        if (q === root.currentQuery)
-            return root.results
-        root.currentQuery = q
-        root.results = []
-        if (!lookupProc.running)
-            root.startLookup(q)
-        return root.searchingItem(q)
-    }
-
-    function itemsFromResult(data) {
-        var words = (data.main ? [data.main] : []).concat(data.related || [])
-        if (words.length === 0) {
-            return [{
-                name: "No results found",
-                icon: "material:search_off",
-                comment: "Try a different word",
-                action: "none",
-                categories: ["Kanji Lookup"]
-            }]
-        }
-        var items = []
-        for (var j = 0; j < words.length && items.length < root.maxItems; j++)
-            items.push(ResultFormat.launcherItem(words[j]))
-        return items
+        if (q === root.lookup.currentQuery)
+            return root.lookup.results
+        root.lookup.request(q)
+        if (q === "") return []
+        return ResultFormat.searchingItem(q)
     }
 
     function executeItem(item) {

@@ -100,6 +100,37 @@ class LauncherFormatTests(unittest.TestCase):
         self.assertIn("こんにちは", item["keywords"])
 
 
+class LauncherRowTests(unittest.TestCase):
+    def test_searching_item_is_a_single_row(self):
+        self.assertEqual(call("searchingItem('hello')"), [{
+            "name": "Searching…",
+            "icon": "material:hourglass_empty",
+            "comment": "hello",
+            "action": "none",
+            "categories": ["Kanji Lookup"],
+        }])
+
+    def test_status_rows(self):
+        self.assertEqual(call("lookupFailedItem('lookup failed (1)')"), {
+            "name": "Dictionary lookup failed",
+            "icon": "material:error",
+            "comment": "lookup failed (1)",
+            "action": "none",
+            "categories": ["Kanji Lookup"],
+        })
+        self.assertEqual(call("noResultsItem()")["name"], "No results found")
+        self.assertEqual(call("dictionarySetupItem()")["action"], "open:")
+
+    def test_launcher_items_puts_main_first_and_caps_rows(self):
+        data = {"main": HELLO, "related": [
+            dict(HELLO, term="今日"), dict(HELLO, term="今日は"),
+            dict(HELLO, term="こんにちは"), dict(HELLO, term="火"),
+        ]}
+        items = call(f"launcherItems({json.dumps(data)}, 3)")
+        self.assertEqual([item["name"] for item in items], ["今日は", "今日", "今日は"])
+        self.assertEqual(call("launcherItems({related: []}, 8)"), [call("noResultsItem()")])
+
+
 class AudioUrlTests(unittest.TestCase):
     def test_audio_url_encodes_term_and_reading(self):
         self.assertEqual(

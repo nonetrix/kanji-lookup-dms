@@ -19,8 +19,10 @@ from scratch.
 | --- | --- |
 | `plugin.json` | Manifest. Declares the three components, capabilities, dependencies, permissions, and the minimum DMS version. |
 | `KanjiLookupDaemon.qml` | IPC target `kanjiLookup`. Runs two `wl-paste --watch` watchers, tracks freshness timestamps, and writes the `pendingQuery` and `captureRequest` plugin globals. It does not open the popout. |
-| `KanjiLookupWidget.qml` | Bar pill and popout. Holds the lookup queue, OCR and audio state, and the DB probe. The popout UI follows the lookup logic. The popout assigns refs in `Component.onCompleted` so root code can reach its elements. |
-| `KanjiLookupLauncher.qml` | Launcher provider. `getItems()` is synchronous, so it returns a "Searching…" row while a lookup runs. Results call `pluginService.requestLauncherUpdate()`. |
+| `KanjiLookupWidget.qml` | Bar pill and lookup controller. Holds the lookup queue, OCR and audio state, the DB probe, and the `popoutContent` Component. It passes itself to the popout as `controller` and receives popout element refs. |
+| `KanjiLookupPopout.qml` | Popout UI only. Instantiated by the widget through `popoutContent`; all state, processes and helper functions are reached through the `controller` property. Assigns element refs in `Component.onCompleted`. |
+| `KanjiLookupLauncher.qml` | Launcher provider contract: `getItems()`, `executeItem()`, paste and context-menu actions, trigger setting. Results call `pluginService.requestLauncherUpdate()`. |
+| `KanjiLookupLookupClient.qml` | Launcher's async lookup backend. Owns the one-at-a-time `Process`, query queue and result state; signals `finished()` when the provider should refresh. |
 | `KanjiLookupSettings.qml` | Defines the `trigger` setting and the `shortcutHint` label. The label is display only. |
 | `scripts/bounded-run.py` | Wrapper for every helper process the QML launches. It enforces a deadline and an output budget. It kills the process group on timeout, overflow, or cancel. |
 | `scripts/build-db.py` | Downloads dictionaries in Yomitan format and writes `jmdict.db` with schema version 2. `SOURCES` defines the dictionary list. The picker reads `--list-sources`. The rebuild writes a temp DB and swaps it in. |
@@ -31,7 +33,6 @@ from scratch.
 | `scripts/ocr.sh`, `scripts/play-audio.py`, `scripts/play-audio.sh` | Region OCR and audio that tries sources in order and detects the placeholder clip. |
 | `scripts/trigger.sh`, `scripts/open-word.sh`, `scripts/open-popout.sh` | Shell IPC glue. These scripts open the popout. The daemon does not. |
 | `scripts/pick-dictionaries.sh`, `setup.sh` | Dictionary picker and installer. Both are safe to re-run. Neither edits compositor config or replaces an existing symlink. |
-| `shared/DankSearchField.qml`, `shared/qmldir` | Vendored search field from hthienloc/dms-plugins under MIT. |
 | `resources/jlpt-levels.json`, `resources/README.md` | Kanji JLPT estimates extracted from David Gouveia's kanji-data and attributed to Jonathan Waller's JLPT Resources. The README records the pinned hashes. |
 | `tests/*.py` | unittest suite. The JS helpers run under node. Hyphenated Python scripts load by path through `importlib`. |
 
@@ -129,12 +130,16 @@ The launcher runs one lookup at a time. A newer query replaces a stale result.
   without the executable bit. A
   Nix store checkout may be read-only. Direct invocation gives `EACCES`. The
   snapshot push does not record file modes.
-- The popout has its own component scope. Root lookup code cannot see popout ids
-  directly. The popout assigns refs in `Component.onCompleted`. Add a ref there
-  when new code needs a popout element.
+- The popout has its own component scope and lives in `KanjiLookupPopout.qml`.
+  The widget passes itself as `controller`; the popout cannot see widget ids by
+  name, so widget-only helpers must be exposed as functions on the widget (see
+  `restartDebounce`, `runSetup`, `pickDictionaries`). The popout assigns element
+  refs to the controller in `Component.onCompleted`. Add a ref there when new
+  code needs a popout element.
 - Both scroll areas use `DFlickable` from `qs.DCommon.Widgets` with built-in
-  scrollbars. Buttons use `DButton`. The field uses the vendored
-  `DankSearchField`. A plain `TextField` shows a red default cursor here.
+  scrollbars. Buttons use `DButton`. The field uses `DTextField` from
+  `qs.DCommon.Widgets`, with its styling inlined in `KanjiLookupPopout.qml`.
+  A plain `TextField` shows a red default cursor here.
 - Speaker buttons sit at the card's right edge, outside the text flow. They
   appear only when `mpv` or `ffplay` is installed. `play-audio.py` checks the
   JapanesePod101 placeholder by size and MD5, then tries Wikimedia Commons. It
@@ -157,7 +162,7 @@ The launcher runs one lookup at a time. A newer query replaces a stale result.
 | OCR pipeline | `scripts/ocr.sh` and `tests/test_ocr.py` | Run the stubbed tool tests. |
 | Audio fallback | `scripts/play-audio.py` and `tests/test_play_audio.py` | Run the tests that use no network. |
 | Helper limits | `scripts/bounded-run.py` and `tests/test_process_limits.py` | Run the subprocess tests. |
-| UI and interaction | `KanjiLookupWidget.qml` and `KanjiLookupLauncher.qml` | Run `dms restart`. There are no QML unit tests. |
+| UI and interaction | `KanjiLookupWidget.qml`, `KanjiLookupPopout.qml` and `KanjiLookupLauncher.qml` | Run `dms restart`. There are no QML unit tests. |
 | Installer and keybind text | `setup.sh` and `README.md` | Run `bash setup.sh` again. |
 
 ## Commands
